@@ -98,6 +98,12 @@ podmienić adresu własnym nagłówkiem. Połączenie bezpośrednie z portem
 11000 przychodzi z innego adresu (bramy sieci Compose), nie jest zaufane
 i podrobiony nagłówek jest ignorowany.
 
+Caddy łączy się z aliasem `zsl-order-proxy`, który istnieje tylko w sieci
+`zsl-proxy`. Gdyby używał nazwy usługi `zsl-order`, DNS mógłby zwrócić adres
+z domyślnej sieci Compose, a wtedy źródło żądania nie pasowałoby do
+`TRUSTED_PROXIES` i adres klienta zostałby zignorowany. Stały alias
+gwarantuje połączenie przez `172.28.0.2`.
+
 Gdy nagłówka brakuje lub jest niepoprawny, aplikacja loguje ostrzeżenie
 (maks. raz na minutę) i wraca do adresu proxy. Wtedy limity per IP znów są
 wspólne — sprawdź wtedy konfigurację Caddy i `TRUSTED_PROXIES`.

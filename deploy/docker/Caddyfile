@@ -19,7 +19,10 @@
 https://{$SITE_HOST:localhost} {
 	tls internal
 	encode zstd gzip
-	reverse_proxy zsl-order:3000 {
+	# Alias zdefiniowany tylko w sieci zsl-proxy (patrz docker-compose.https.yml).
+	# Dzięki temu Caddy łączy się z 172.28.0.x, a aplikacja widzi źródło
+	# 172.28.0.2 i może zaufać przekazanemu X-Forwarded-For.
+	reverse_proxy zsl-order-proxy:3000 {
 		# Nadpisujemy (nie dopisujemy) nagłówki adresem rzeczywistego
 		# klienta widzianym przez Caddy. Dzięki temu klient nie może
 		# podmienić adresu własnym X-Forwarded-For.

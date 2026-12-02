@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Obraz produkcyjny ZSL Order: kompilacja w etapie 1, minimalny runtime w etapie 2.
 # Budowanie: docker build -t zsl-order:1.0.0 .
-# Uruchomienie: docker run -d -p 3000:3000 -v zsl-data:/data zsl-order:1.0.0
+# Uruchomienie: docker run -d -p 11000:3000 -v zsl-data:/data zsl-order:1.0.0
 
 # ---------- etap 1: kompilacja ----------
 FROM rust:1.98-slim-bookworm AS builder

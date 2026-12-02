@@ -7,6 +7,12 @@
 # pod /app/frontend — dowiązujemy go, zamiast kopiować do wolumenu.
 set -eu
 
+# -e jest fałszywe także dla „zawieszonego” dowiązania (np. po zmianie
+# obrazu, w którym /app/frontend nie istniało). Usuwamy je, żeby `ln -s`
+# nie przerwało startu kontenera przez `set -e`.
+if [ -L ./frontend ] && [ ! -d ./frontend ]; then
+    rm -f ./frontend
+fi
 if [ ! -e ./frontend ]; then
     ln -s /app/frontend ./frontend
 fi

@@ -19,8 +19,14 @@ services:
       CLIENT_IP_HEADER: X-Forwarded-For
       TRUSTED_PROXIES: 172.28.0.2/32
     networks:
-      - default
-      - zsl-proxy
+      default:
+      zsl-proxy:
+        # Caddy łączy się z tym aliasem zamiast z `zsl-order`. Dzięki temu
+        # DNS zwraca tylko adres z zsl-proxy (172.28.0.x), więc źródłem
+        # żądania jest stały 172.28.0.2 z TRUSTED_PROXIES — a nie adres
+        # z domyślnej sieci Compose, który zmienia się przy recreacie.
+        aliases:
+          - zsl-order-proxy
 
   caddy:
     image: caddy:2-alpine
