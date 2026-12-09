@@ -52,15 +52,15 @@ przechowywane poza systemem.
 
 | Dane | Cel | Uwagi |
 | --- | --- | --- |
-| `token_hash` | utrzymanie sesji cookie lub JWT | tylko SHA-256 (dla JWT: `SHA-256("jwt:" + jti)`) |
+| `token_hash` | utrzymanie sesji cookie lub token API (ML-DSA-65) | tylko SHA-256 (dla token API (ML-DSA-65): `SHA3-256("jwt:" + jti)`) |
 | `user_id` | powiązanie z kontem | techniczne |
-| `csrf_token` | ochrona CSRF | losowy; pusty dla wierszy JWT (Bearer nie używa CSRF) |
-| `created_at`, `expires_at`, `last_seen_at` | ważność sesji | UTC; JWT wygasa po 15 min |
+| `csrf_token` | ochrona CSRF | losowy; pusty dla wierszy token API (ML-DSA-65) (Bearer nie używa CSRF) |
+| `created_at`, `expires_at`, `last_seen_at` | ważność sesji | UTC; token API (ML-DSA-65) wygasa po 15 min |
 
-Tokeny JWT nie są przechowywane w bazie — tylko skrót ich `jti`. Claims
+Tokeny API (ML-DSA-65) nie są przechowywane w bazie — tylko skrót ich `jti`. Claims
 zawierają wyłącznie pseudonimowe identyfikatory (`sub`, `login`, `role`,
 `code`), bez danych osobowych. Token jest podpisywany sekretem z pliku
-`jwt.key` (0600), który nie jest danymi osobowymi.
+`pq.key` (0600), który nie jest danymi osobowymi.
 
 ### `orders` i `order_items`
 
@@ -113,7 +113,7 @@ Audyt nie zawiera imion, adresów e-mail, tokenów sesji ani haseł.
 - danych karty płatniczej lub rachunku bankowego,
 - adresów IP w bazie (limiter działa w pamięci),
 - nagłówka `User-Agent` ani ciał żądań w logach,
-- tokenów JWT, ciasteczek, CSRF ani haseł w logach,
+- tokenów API, ciasteczek, CSRF ani haseł w logach,
 - treści czatów/uwag (brak takiej funkcji),
 - plików cookies innych niż sesyjne.
 
@@ -164,7 +164,7 @@ podmiotom trzecim ani sprzedaży danych.
 System ma wbudowane nocne czyszczenie (domyślnie o 04:00 czasu szkoły,
 nigdy przy starcie; porcje po 1000 rekordów):
 
-- wygasłe sesje (ciasteczkowe i JWT) — zawsze,
+- wygasłe sesje (ciasteczkowe i token API (ML-DSA-65)) — zawsze,
 - klucze idempotencji starsze niż `RETENTION_IDEMPOTENCY_DAYS`
   (domyślnie 7 dni) są zerowane, ale same zamówienia zostają,
 - audyt starszy niż `RETENTION_AUDIT_DAYS` (domyślnie 90 dni),
@@ -176,7 +176,7 @@ ustalić politykę, np.:
 
 | Dane | Rekomendacja |
 | --- | --- |
-| sesje | maks. `session_hours` (domyślnie 12 h); JWT 15 min |
+| sesje | maks. `session_hours` (domyślnie 12 h); token API (ML-DSA-65) 15 min |
 | audyt | 90 dni (`RETENTION_AUDIT_DAYS`) |
 | zamówienia i pozycje | `RETENTION_ORDERS_DAYS` (domyślnie 0 = brak usuwania); rok szkolny lub krócej |
 | konta uczniów | do końca roku szkolnego; potem dezaktywuj i usuń |
@@ -220,8 +220,8 @@ administratora i dostęp do bazy, z zachowaniem backupu i audytu.
 
 - hasła Argon2id, tokeny sesji tylko jako SHA-256,
 - ciasteczka `HttpOnly`, `SameSite=Strict`, `Secure` przy HTTPS,
-- opcjonalne tokeny JWT (15 min) powiązane z sesją w bazie, więc
-  natychmiast unieważnialne; sekret `jwt.key` z `0600`,
+- opcjonalne tokeny API (15 min) powiązane z sesją w bazie, więc
+  natychmiast unieważnialne; sekret `pq.key` z `0600`,
 - CSRF, RBAC, rate limiting, walidacja, parametryzowany SQL,
 - CSP bez inline, `frame-ancestors 'none'`, `nosniff`, `no-referrer`,
 - minimalizacja pól i retencja audytu,
@@ -259,7 +259,7 @@ administratora i dostęp do bazy, z zachowaniem backupu i audytu.
 - Logi aplikacji: **JSON w journald**, bez plików `logs/`. Zawierają
   metodę, ścieżkę bez query, status i czas odpowiedzi oraz techniczne
   komunikaty (np. `account_id`, rola). **Nie** zawierają nagłówków,
-  ciasteczek, tokenów JWT/CSRF, haseł ani ciał żądań. Adres IP występuje
+  ciasteczek, tokenów API/CSRF, haseł ani ciał żądań. Adres IP występuje
   wyłącznie w zdarzeniach bezpieczeństwa (nieudane logowanie, blokada
   limitera); zamiast loginu zapisywane jest ID konta.
   **Wyjątek diagnostyczny:** `LOG_CLIENT_IP=1` dopisuje adres klienta do
@@ -270,7 +270,7 @@ administratora i dostęp do bazy, z zachowaniem backupu i audytu.
   (`SystemMaxUse`), zgodnie z [DEPLOYMENT.md](DEPLOYMENT.md).
 - Logi proxy (jeśli włączone): zawierają IP i ścieżki — ustal retencję,
   ogranicz dostęp, nie loguj ciał żądań ani nagłówka `Authorization`.
-- Tokeny JWT: nie są danymi osobowymi, ale są bearer-tokenami — nie
+- Tokeny API (ML-DSA-65): nie są danymi osobowymi, ale są bearer-tokenami — nie
   publikuj ich, nie zapisuj w logach ani w URL. Wygaśnięcie po 15 min
   ogranicza skutki ewentualnego wycieku.
 - Audyt: techniczny, 90 dni; może być kopiowany do systemu append-only.

@@ -45,26 +45,24 @@ Set-Cookie: zsl_session=<64 znaki hex>; Path=/; HttpOnly; SameSite=Strict; Max-A
   cross-site.
 - Czas życia: `session_hours` (domyślnie 12 h).
 
-### Token dostępowy JWT (`Authorization: Bearer`)
+### Token dostępowy API (`Authorization: Bearer`, ML-DSA-65)
 
-Oprócz sesji ciasteczkowej aplikacja wydaje krótkotrwałe tokeny **JWT**
+Oprócz sesji ciasteczkowej aplikacja wydaje krótkotrwałe tokeny dostępu
 dla klientów API (skrypty, integracje, aplikacje mobilne). Token uzyskuje
 się przez `POST /api/auth/token` z tym samym loginem i hasłem co przy
-logowaniu.
+logowaniu. Token jest podpisywany postkwantowym algorytmem **ML-DSA-65 (FIPS 204)**.
 
 ```http
 Authorization: Bearer <access_token>
 ```
 
-- Algorytm: **HS256**, sekret HMAC w pliku `jwt.key` (0600, generowany
-  przy pierwszym starcie, poza repozytorium).
+- Algorytm: **ML-DSA-65** (postkwantowy, FIPS 204). Ziarno klucza w pliku `pq.key` (0600, generowane przy pierwszym starcie, poza repozytorium). Format: `pq1.<base64url(claims_json)>.<base64url(podpis)>`.
 - Czas życia: **15 minut** (`expires_in: 900`). Odświeżanie odbywa się
   przez ponowne wywołanie `POST /api/auth/token`.
 - Claims: `sub` (ID konta), `login`, `role`, `code`, `jti`, `iss`
-  (`zsl-order`), `aud` (`zsl-order-api`), `iat`, `exp`. Brak danych
-  osobowych.
+  (`zsl-order`), `aud` (`zsl-order-api`), `iat`, `exp`, `v` (`pq1`), `alg` (`ML-DSA-65`). Brak danych osobowych.
 - Każdy token ma odpowiadający rekord w tabeli `sessions`
-  (`token_hash = SHA-256("jwt:" + jti)`), więc wylogowanie, zmiana hasła,
+  (`token_hash = SHA3-256("jwt:" + jti)`), więc wylogowanie, zmiana hasła,
   zmiana roli, dezaktywacja konta i twarde usunięcie konta unieważniają
   token **natychmiast**, bez czekania na `exp`.
 - `POST /api/auth/logout` z nagłówkiem Bearer usuwa wyłącznie tę sesję
@@ -119,12 +117,12 @@ HTTP/1.1 403 Forbidden
 
 - `POST /api/auth/logout` usuwa bieżącą sesję (ciasteczkową albo Bearer).
 - Zmiana hasła usuwa wszystkie pozostałe sesje użytkownika, w tym sesje
-  powiązane z tokenami JWT.
+  powiązane z tokenami token API (ML-DSA-65).
 - Dezaktywacja konta, zmiana roli lub twarde usunięcie konta usuwa
-  wszystkie sesje konta i unieważnia wydane tokeny JWT.
-- Wygasłe sesje (także wpisy JWT) są usuwane przy logowaniu, wydaniu
+  wszystkie sesje konta i unieważnia wydane tokeny API.
+- Wygasłe sesje (także wpisy token API (ML-DSA-65)) są usuwane przy logowaniu, wydaniu
   tokenu i starcie aplikacji.
-- Usunięcie pliku `jwt.key` unieważnia **wszystkie** tokeny JWT, ale nie
+- Usunięcie pliku `pq.key` unieważnia **wszystkie** tokeny API, ale nie
   wpływa na sesje ciasteczkowe.
 
 ## Role i macierz endpointów
@@ -251,7 +249,7 @@ przycinany z białych znaków.
 
 ### `POST /api/auth/token`
 
-Wydaje krótkotrwały token JWT do uwierzytelniania API przez
+Wydaje krótkotrwały token API do uwierzytelniania API przez
 `Authorization: Bearer`. Nie ustawia ciasteczka. Wymagane są te same
 dane logowania i te same limity co przy `POST /api/auth/login`
 (wspólny limiter prób).
@@ -267,7 +265,7 @@ dane logowania i te same limity co przy `POST /api/auth/login`
 
 ```json
 {
-  "access_token": "<JWT HS256>",
+  "access_token": "pq1.<claims>.<podpis-ml-dsa-65>",
   "token_type": "Bearer",
   "expires_in": 900,
   "user": {
@@ -280,7 +278,7 @@ dane logowania i te same limity co przy `POST /api/auth/login`
 ```
 
 - `expires_in` to liczba sekund (15 minut).
-- Token jest podpisany HS256 i zawiera `iss=zsl-order`,
+- Token jest podpisany ML-DSA-65 (postkwantowo) i zawiera `iss=zsl-order`,
   `aud=zsl-order-api`, `jti`, `iat`, `exp`; nie zawiera danych osobowych.
 - Wydanie tokenu tworzy wpis w `sessions`; jego usunięcie (logout,
   zmiana hasła, dezaktywacja konta) natychmiast unieważnia token.
@@ -325,7 +323,7 @@ serwera. Panel wyświetla gotowy komunikat bez duplikowania liczby w JS.
 Puste ciało `{}` lub brak ciała. Zwraca `{"ok": true}`.
 
 - W trybie ciasteczkowym czyści ciasteczko i usuwa sesję.
-- W trybie Bearer usuwa rekord sesji powiązany z tokenem JWT; token
+- W trybie Bearer usuwa rekord sesji powiązany z tokenem token API (ML-DSA-65); token
   natychmiast przestaje działać. Nagłówek `Authorization` jest wymagany,
   CSRF nie.
 
@@ -1199,7 +1197,7 @@ Nie można resetować własnego hasła (`400`); własne hasło zmienia się prze
 
 ### `DELETE /api/admin/users/:id/sessions`
 
-Unieważnia wszystkie sesje wybranego konta (ciasteczka i tokeny JWT).
+Unieważnia wszystkie sesje wybranego konta (ciasteczka i tokeny API).
 Przydatne po zgubieniu urządzenia lub podejrzeniu kradzieży sesji. Nie
 można użyć wobec własnego konta (`400`) — do tego służy
 `POST /api/auth/logout`. Brak konta → `404`. Audyt zapisuje
@@ -1365,7 +1363,7 @@ Wpisy starsze niż 90 dni są usuwane przy starcie aplikacji.
 
 ```json
 {
-  "access_token": "<JWT>",
+  "access_token": "<token API (ML-DSA-65)>",
   "token_type": "Bearer",
   "expires_in": 900,
   "user": { "login": "...", "role": "...", "display_code": "...", "must_change_password": false }
@@ -1529,7 +1527,7 @@ budowane przez `QueryBuilder` z bindowaniem wartości.
 ## Limity i rate limiting
 
 - Ciało żądania: **64 KiB** (wszystkie ścieżki).
-- Logowanie i wydanie tokenu JWT: 10 nieudanych prób na login i 80 na IP
+- Logowanie i wydanie tokenu API: 10 nieudanych prób na login i 80 na IP
   w oknie 10 minut → blokada 15 minut. Limiter działa w pamięci procesu
   i jest wspólny dla `/api/auth/login` oraz `/api/auth/token`.
 - Zamówienia: maks. `max_open_orders` (1–10, domyślnie 3) otwartych na
@@ -1575,7 +1573,7 @@ curl -s -b /tmp/student.cookies -H 'Content-Type: application/json' \
   -d '{"items":[{"menu_item_id":2,"quantity":1}],"payment_method":"cash","pickup_time":"12:30"}' \
   "$BASE/api/student/orders" | jq .
 
-# 5. Wariant API: token JWT i żądanie Bearer (bez CSRF)
+# 5. Wariant API: token API i żądanie Bearer (bez CSRF)
 TOKEN_JSON=$(curl -s -H 'Content-Type: application/json' \
   -d '{"login":"s-a7k2m9p4qx","password":"TwojeHaslo123"}' \
   "$BASE/api/auth/token")
@@ -1586,9 +1584,9 @@ curl -s -H "Authorization: Bearer $TOKEN" \
 
 curl -s -X POST -H "Authorization: Bearer $TOKEN" \
   "$BASE/api/auth/logout"
-# od tej chwili token zwraca 401 (sesja JWT usunięta)
+# od tej chwili token zwraca 401 (sesja token API (ML-DSA-65) usunięta)
 ```
 
 Po restarcie serwera limiter logowania jest pusty, a sesje pozostają ważne
-do czasu wygaśnięcia (są w bazie). Tokeny JWT pozostają ważne do `exp`
-lub do unieważnienia; usunięcie `jwt.key` unieważnia wszystkie tokeny.
+do czasu wygaśnięcia (są w bazie). Tokeny API (ML-DSA-65) pozostają ważne do `exp`
+lub do unieważnienia; usunięcie `pq.key` unieważnia wszystkie tokeny API (i wymusza wygenerowanie nowej pary kluczy przy starcie).

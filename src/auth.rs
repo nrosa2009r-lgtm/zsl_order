@@ -10,8 +10,12 @@ use axum::{
     middleware::Next,
     response::Response,
 };
-use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, encode};
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use ml_dsa::{Keypair, MlDsa65, Signature, SigningKey, VerifyingKey};
+use ml_dsa::signature::{Signer, Verifier};
 use serde::{Deserialize, Serialize};
+use sha3::{Digest, Sha3_256};
 use sqlx::FromRow;
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -19,16 +23,18 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub const SESSION_COOKIE: &str = "zsl_session";
-pub const JWT_ISSUER: &str = "zsl-order";
-pub const JWT_AUDIENCE: &str = "zsl-order-api";
+pub const TOKEN_ISSUER: &str = "zsl-order";
+pub const TOKEN_AUDIENCE: &str = "zsl-order-api";
 /// Krótki czas życia tokenu dostępowego (15 minut). Odświeżanie odbywa się
 /// przez ponowne uwierzytelnienie, a token można natychmiast unieważnić,
 /// usuwając jego rekord sesji z bazy.
-pub const JWT_TTL_SECONDS: i64 = 15 * 60;
-const JWT_MAX_LENGTH: usize = 4096;
+pub const TOKEN_TTL_SECONDS: i64 = 15 * 60;
+const TOKEN_MAX_LENGTH: usize = 16_384;
+/// Wersja formatu tokenu (ułatwia rotację/migrację).
+const TOKEN_VERSION: &str = "pq1";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct JwtClaims {
+pub struct TokenClaims {
     pub sub: String,
     pub login: String,
     pub role: String,
@@ -38,6 +44,33 @@ pub struct JwtClaims {
     pub aud: String,
     pub iat: i64,
     pub exp: i64,
+    /// Wersja formatu / algorytmu.
+    pub v: String,
+    /// Identyfikator algorytmu (postkwantowy).
+    pub alg: String,
+}
+
+/// Zgodnościowa nazwa typu (starszy kod używał JwtClaims).
+
+/// Materiał kryptograficzny do podpisywania i weryfikacji tokenów API.
+/// Klucz wyprowadzany jest deterministycznie z 32-bajtowego ziarna ML-DSA-65.
+pub struct PqTokenKeys {
+    seed: [u8; 32],
+}
+
+impl PqTokenKeys {
+    pub fn from_seed(seed: [u8; 32]) -> Self {
+        Self { seed }
+    }
+
+    fn signing_key(&self) -> SigningKey<MlDsa65> {
+        SigningKey::<MlDsa65>::from_seed(&self.seed.into())
+    }
+
+    fn verifying_key(&self) -> VerifyingKey<MlDsa65> {
+        self.signing_key().verifying_key()
+    }
+
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -109,10 +142,32 @@ pub fn bearer_token(headers: &HeaderMap) -> Option<String> {
     }
 }
 
-/// Tworzy podpisany token JWT. Zwraca także `jti`, który jest zapisywany
-/// w tabeli sesji — dzięki temu token można natychmiast unieważnić.
+fn b64_encode(data: &[u8]) -> String {
+    URL_SAFE_NO_PAD.encode(data)
+}
+
+fn b64_decode(data: &str) -> Result<Vec<u8>, AppError> {
+    URL_SAFE_NO_PAD
+        .decode(data.as_bytes())
+        .map_err(|_| AppError::unauthorized("Nieprawidłowy lub wygasły token dostępu."))
+}
+
+/// Wiadomość podpisywana przez ML-DSA: hash SHA3-256 z kanonicznego JSON claims.
+/// Dzięki temu podpis obejmuje dokładne dane, a rozmiar danych do podpisu jest stały.
+fn token_signing_message(claims: &TokenClaims) -> Result<Vec<u8>, AppError> {
+    let canonical = serde_json::to_vec(claims)
+        .map_err(|e| AppError::internal(format!("Nie udało się zserializować claims tokenu: {e}")))?;
+    let mut hasher = Sha3_256::new();
+    hasher.update(&canonical);
+    Ok(hasher.finalize().to_vec())
+}
+
+/// Tworzy podpisany token API (postkwantowy ML-DSA-65 / FIPS 204).
+/// Format: `pq1.<base64url(claims_json)>.<base64url(signature)>`.
+/// Zwraca także `jti`, który jest zapisywany w tabeli sesji — dzięki temu
+/// token można natychmiast unieważnić.
 pub fn encode_access_token(
-    secret: &[u8],
+    keys: &PqTokenKeys,
     user_id: i64,
     login: &str,
     role: &str,
@@ -121,55 +176,100 @@ pub fn encode_access_token(
     expires_at: i64,
 ) -> Result<(String, String), AppError> {
     let jti = security::random_hex(16);
-    let claims = JwtClaims {
+    let claims = TokenClaims {
         sub: user_id.to_string(),
         login: login.to_string(),
         role: role.to_string(),
         code: display_code.to_string(),
         jti: jti.clone(),
-        iss: JWT_ISSUER.to_string(),
-        aud: JWT_AUDIENCE.to_string(),
+        iss: TOKEN_ISSUER.to_string(),
+        aud: TOKEN_AUDIENCE.to_string(),
         iat: now,
         exp: expires_at,
+        v: TOKEN_VERSION.to_string(),
+        alg: "ML-DSA-65".to_string(),
     };
 
-    let token = encode(
-        &Header::new(Algorithm::HS256),
-        &claims,
-        &EncodingKey::from_secret(secret),
-    )
-    .map_err(|error| AppError::internal(format!("Nie udało się podpisać tokenu JWT: {error}")))?;
+    let claims_json = serde_json::to_vec(&claims)
+        .map_err(|e| AppError::internal(format!("Nie udało się zserializować tokenu: {e}")))?;
+    let msg = token_signing_message(&claims)?;
+    let sig = keys.signing_key().sign(msg.as_slice());
+    let sig_enc = sig.encode();
+    let sig_bytes: &[u8] = sig_enc.as_slice();
 
+    let token = format!(
+        "{}.{}.{}",
+        TOKEN_VERSION,
+        b64_encode(&claims_json),
+        b64_encode(sig_bytes)
+    );
     Ok((token, jti))
 }
 
-/// Weryfikuje podpis, algorytm, wystawcę, odbiorcę i czas ważności tokenu.
-/// Nie ufa żadnym danym z tokenu do momentu poprawnej weryfikacji.
-pub fn decode_access_token(secret: &[u8], token: &str) -> Result<JwtClaims, AppError> {
-    if token.len() > JWT_MAX_LENGTH {
-        return Err(AppError::unauthorized(
-            "Nieprawidłowy lub wygasły token dostępu.",
-        ));
+/// Weryfikuje podpis ML-DSA, algorytm, wystawcę, odbiorcę i czas ważności tokenu.
+/// Nie ufa żadnym danym z tokenu do momentu poprawnej weryfikacji podpisu.
+pub fn decode_access_token(keys: &PqTokenKeys, token: &str) -> Result<TokenClaims, AppError> {
+    if token.len() > TOKEN_MAX_LENGTH {
+        return Err(AppError::unauthorized("Nieprawidłowy lub wygasły token dostępu."));
     }
 
-    let mut validation = Validation::new(Algorithm::HS256);
-    validation.set_issuer(&[JWT_ISSUER]);
-    validation.set_audience(&[JWT_AUDIENCE]);
-    validation.leeway = 30;
+    let mut parts = token.splitn(3, '.');
+    let version = parts.next().unwrap_or_default();
+    let claims_b64 = parts.next().unwrap_or_default();
+    let sig_b64 = parts.next().unwrap_or_default();
+    if parts.next().is_some() || version != TOKEN_VERSION || claims_b64.is_empty() || sig_b64.is_empty() {
+        return Err(AppError::unauthorized("Nieprawidłowy lub wygasły token dostępu."));
+    }
 
-    decode::<JwtClaims>(token, &DecodingKey::from_secret(secret), &validation)
-        .map(|data| data.claims)
-        .map_err(|error| {
-            tracing::warn!("Odrzucono token JWT: {error}");
-            AppError::unauthorized("Nieprawidłowy lub wygasły token dostępu.")
-        })
+    let claims_bytes = b64_decode(claims_b64)?;
+    let sig_bytes = b64_decode(sig_b64)?;
+
+    let claims: TokenClaims = serde_json::from_slice(&claims_bytes).map_err(|_| {
+        AppError::unauthorized("Nieprawidłowy lub wygasły token dostępu.")
+    })?;
+
+    // Podstawowa walidacja struktury zanim użyjemy danych.
+    if claims.v != TOKEN_VERSION || claims.alg != "ML-DSA-65" {
+        return Err(AppError::unauthorized("Nieprawidłowy lub wygasły token dostępu."));
+    }
+    if claims.iss != TOKEN_ISSUER || claims.aud != TOKEN_AUDIENCE {
+        return Err(AppError::unauthorized("Nieprawidłowy lub wygasły token dostępu."));
+    }
+
+    let now = util::now();
+    // leeway 30s
+    if claims.exp <= now - 30 {
+        return Err(AppError::unauthorized("Nieprawidłowy lub wygasły token dostępu."));
+    }
+    if claims.iat > now + 30 {
+        return Err(AppError::unauthorized("Nieprawidłowy lub wygasły token dostępu."));
+    }
+
+    let sig_enc = ml_dsa::EncodedSignature::<MlDsa65>::try_from(sig_bytes.as_slice()).map_err(|_| {
+        tracing::warn!("Odrzucono token API: nieprawidłowy podpis ML-DSA (rozmiar)");
+        AppError::unauthorized("Nieprawidłowy lub wygasły token dostępu.")
+    })?;
+    let sig = Signature::decode(&sig_enc).ok_or_else(|| {
+        tracing::warn!("Odrzucono token API: nieprawidłowy podpis ML-DSA (format)");
+        AppError::unauthorized("Nieprawidłowy lub wygasły token dostępu.")
+    })?;
+
+    let msg = token_signing_message(&claims)?;
+    let vk = keys.verifying_key();
+    vk.verify(msg.as_slice(), &sig).map_err(|_| {
+        tracing::warn!("Odrzucono token API: nieprawidłowy podpis ML-DSA");
+        AppError::unauthorized("Nieprawidłowy lub wygasły token dostępu.")
+    })?;
+
+    Ok(claims)
 }
 
-/// Tokeny JWT są powiązane z rekordem sesji po hashu `jti`, więc logout,
+/// Tokeny API są powiązane z rekordem sesji po hashu `jti`, więc logout,
 /// zmiana hasła i dezaktywacja konta działają natychmiast.
 pub fn jwt_session_hash(jti: &str) -> String {
     security::hash_token(&format!("jwt:{jti}"))
 }
+
 
 fn normalized_api_path(path: &str) -> &str {
     path.strip_prefix("/api").unwrap_or(path)
@@ -230,7 +330,7 @@ async fn authenticate_bearer(
     token: &str,
     path: &str,
 ) -> Result<AuthUser, AppError> {
-    let claims = decode_access_token(&state.jwt_secret, token)?;
+    let claims = decode_access_token(&state.pq_keys, token)?;
     let token_hash = jwt_session_hash(&claims.jti);
 
     let Some(row) = load_session_row(state, &token_hash).await? else {
@@ -280,7 +380,7 @@ async fn authenticate_bearer(
 /// konta z hasłem startowym. Obsługuje dwa warianty:
 ///
 /// - ciasteczko `zsl_session` (przeglądarka, token nieprzezroczysty),
-/// - `Authorization: Bearer <JWT>` (klienci API, token krótkotrwały).
+/// - `Authorization: Bearer <token>` (klienci API, token krótkotrwały, ML-DSA-65).
 ///
 /// W obu wariantach w bazie istnieje rekord sesji, więc wylogowanie,
 /// zmiana hasła i dezaktywacja konta unieważniają token natychmiast.
@@ -664,36 +764,43 @@ impl Default for BulkActionLimiter {
 mod tests {
     use super::*;
 
+    fn test_keys() -> PqTokenKeys {
+        PqTokenKeys::from_seed([7u8; 32])
+    }
+
     #[test]
-    fn jwt_roundtrip_and_claims() {
-        let secret = b"test-secret-test-secret-test-secret";
+    fn pq_token_roundtrip_and_claims() {
+        let keys = test_keys();
         let now = util::now();
         let (token, jti) =
-            encode_access_token(secret, 7, "s-test", "student", "UCZ-TEST1", now, now + 600)
+            encode_access_token(&keys, 7, "s-test", "student", "UCZ-TEST1", now, now + 600)
                 .unwrap();
-        let claims = decode_access_token(secret, &token).unwrap();
+        assert!(token.starts_with("pq1."));
+        let claims = decode_access_token(&keys, &token).unwrap();
         assert_eq!(claims.sub, "7");
         assert_eq!(claims.login, "s-test");
         assert_eq!(claims.role, "student");
         assert_eq!(claims.code, "UCZ-TEST1");
         assert_eq!(claims.jti, jti);
-        assert_eq!(claims.iss, JWT_ISSUER);
-        assert_eq!(claims.aud, JWT_AUDIENCE);
+        assert_eq!(claims.iss, TOKEN_ISSUER);
+        assert_eq!(claims.aud, TOKEN_AUDIENCE);
+        assert_eq!(claims.alg, "ML-DSA-65");
+        assert_eq!(claims.v, TOKEN_VERSION);
     }
 
     #[test]
-    fn jwt_rejects_wrong_secret_and_expired_token() {
-        let secret = b"test-secret-test-secret-test-secret";
-        let other = b"other-secret-other-secret-other-secret";
+    fn pq_token_rejects_wrong_key_and_expired_token() {
+        let keys = test_keys();
+        let other = PqTokenKeys::from_seed([9u8; 32]);
         let now = util::now();
 
         let (token, _) =
-            encode_access_token(secret, 7, "s-test", "student", "UCZ-TEST1", now, now + 600)
+            encode_access_token(&keys, 7, "s-test", "student", "UCZ-TEST1", now, now + 600)
                 .unwrap();
-        assert!(decode_access_token(other, &token).is_err());
+        assert!(decode_access_token(&other, &token).is_err());
 
         let (expired, _) = encode_access_token(
-            secret,
+            &keys,
             7,
             "s-test",
             "student",
@@ -702,7 +809,22 @@ mod tests {
             now - 1800,
         )
         .unwrap();
-        assert!(decode_access_token(secret, &expired).is_err());
+        assert!(decode_access_token(&keys, &expired).is_err());
+    }
+
+    #[test]
+    fn pq_token_rejects_tampered_payload() {
+        let keys = test_keys();
+        let now = util::now();
+        let (token, _) =
+            encode_access_token(&keys, 7, "s-test", "student", "UCZ-TEST1", now, now + 600)
+                .unwrap();
+        let mut parts: Vec<&str> = token.splitn(3, '.').collect();
+        // podmień jeden znak payloadu (bezpiecznie base64url)
+        let mut payload = parts[1].to_string();
+        if let Some(ch) = payload.pop() { payload.push(if ch == 'A' { 'B' } else { 'A' }); }
+        let tampered = format!("{}.{}.{}", parts[0], payload, parts[2]);
+        assert!(decode_access_token(&keys, &tampered).is_err());
     }
 
     #[test]

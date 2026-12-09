@@ -51,7 +51,7 @@ cargo clippy --all-targets
 ├── baza.db                # 0600
 ├── baza.db-wal            # tworzone przez SQLite, 0600
 ├── baza.db-shm
-├── jwt.key                # sekret HMAC JWT, 0600, tworzony przy starcie
+├── pq.key                # ziarno klucza ML-DSA-65, 0600, tworzony przy starcie
 ├── backups/               # kopie bazy, 0700 i 0600, tworzone przez `backup`
 ├── frontend -> /opt/zsl-order/frontend
 └── admin_start.txt        # tylko przy pierwszym uruchomieniu, 0600
@@ -69,7 +69,7 @@ wczytywana przez systemd jako `EnvironmentFile`. Dzięki temu katalog
 roboczy aplikacji nie musi zawierać pliku ze zmiennymi środowiskowymi.
 
 Aplikacja używa **ścieżek względnych** (`config.json`, `baza.db`,
-`jwt.key`, `backups/`, `admin_start.txt`, `frontend/`) wobec
+`pq.key`, `backups/`, `admin_start.txt`, `frontend/`) wobec
 katalogu roboczego. Dlatego `WorkingDirectory` musi wskazywać
 `/var/lib/zsl-order`, a `frontend/` musi być dostępny względem tego
 katalogu. Można użyć symlinku:
@@ -102,7 +102,7 @@ wdrożeniowej. Nie dodawaj do niej innych kont.
 Przy pierwszym starcie aplikacja tworzy w `/var/lib/zsl-order`:
 
 - `baza.db` i pliki WAL (aplikacja wymusza `0600` na pliku bazy),
-- `jwt.key` (sekret HMAC do tokenów JWT, `0600`),
+- `pq.key` (sekret HMAC do tokenów API, `0600`),
 - `admin_start.txt` (`0600`) tylko raz, gdy nie ma żadnego admina.
 
 `sudo install -d` i `UMask=0077` w systemd zapewniają, że nowe pliki nie
@@ -253,8 +253,8 @@ sudo systemctl restart zsl-order
 Po zmianie trybu użytkownicy mogą zostać wylogowani, jeśli zmieni się
 flaga `Secure` ciasteczka lub adres publiczny. Nie trzeba czyścić bazy.
 
-Czas życia tokenów JWT jest stały (**15 minut**) i nie jest konfigurowany
-w `config.json`. Sekret `jwt.key` jest generowany automatycznie; nie ma
+Czas życia tokenów API jest stały (**15 minut**) i nie jest konfigurowany
+w `config.json`. Sekret `pq.key` jest generowany automatycznie; nie ma
 osobnego pola konfiguracyjnego.
 
 ### 4.4. Retencja danych
@@ -282,7 +282,7 @@ Ustaw świadomie liczbę dni, np. `RETENTION_ORDERS_DAYS=365`, jeśli
 polityka szkoły pozwala usuwać starsze zamówienia. Po zmianie konfiguracji
 zrestartuj usługę.
 
-Zawsze czyszczone są wygasłe sesje (cookie i JWT), niezależnie od
+Zawsze czyszczone są wygasłe sesje (cookie i token API (ML-DSA-65)), niezależnie od
 pozostałych ustawień. Klucze idempotencji są zerowane po 7 dniach, ale
 same zamówienia pozostają — dzięki temu stare żądania nie mogą zostać
 powtórzone przypadkiem, a historia zamówień nie znika przed czasem.
@@ -354,7 +354,7 @@ Restart=on-failure
 RestartSec=3
 
 # Uprawnienia plików tworzonych przez aplikację
-# (baza, WAL, jwt.key, admin_start.txt)
+# (baza, WAL, pq.key, admin_start.txt)
 UMask=0077
 
 # Hardening systemd
@@ -871,10 +871,10 @@ bezpieczne: `sqlx` doda brakujące migracje przy starcie. Jeśli kopia
 pochodzi z wersji sprzed migracji, zachowaj `restore-old/` do czasu
 potwierdzenia danych.
 
-Sekret `jwt.key` **nie musi** być backupowany: tokeny JWT żyją 15 minut, a
-po odtworzeniu bazy ze starym `jwt.key` i tak wygasną. Jeśli chcesz
-zachować ważność tokenów przez odtworzenie, zrób kopię `jwt.key` razem z
-bazą — ale wtedy traktuj ją jak klucz kryptograficzny. Brak `jwt.key`
+Sekret `pq.key` **nie musi** być backupowany: tokeny API żyją 15 minut, a
+po odtworzeniu bazy ze starym `pq.key` i tak wygasną. Jeśli chcesz
+zachować ważność tokenów przez odtworzenie, zrób kopię `pq.key` razem z
+bazą — ale wtedy traktuj ją jak klucz kryptograficzny. Brak `pq.key`
 spowoduje wygenerowanie nowego sekretu przy starcie i unieważni
 wszystkie tokeny (sesje ciasteczkowe nadal działają).
 
@@ -940,8 +940,8 @@ Kopię wykonuj przy zatrzymanej aplikacji albo przez wbudowane `backup`
 zmiany usuwające kolumny nadal wymagają ręcznej procedury i testu na
 kopii.
 
-Aktualizacja **nie usuwa** `jwt.key` ani bazy. Nowa binarka
-może wymagać restartu, aby wczytać nowe trasy; nie usuwaj `jwt.key`,
+Aktualizacja **nie usuwa** `pq.key` ani bazy. Nowa binarka
+może wymagać restartu, aby wczytać nowe trasy; nie usuwaj `pq.key`,
 jeśli chcesz zachować ważność wydanych tokenów (i tak wygasają po 15
 minutach). Logi pozostają w journald — nie ma katalogu `logs/` do
 przenoszenia ani rotacji.
@@ -1031,7 +1031,7 @@ curl -s -c cookies.txt -H 'Content-Type: application/json' \
   -d '{"login":"admin-...","password":"..."}' \
   http://127.0.0.1:38080/api/auth/login | jq .
 
-# Wariant API: token JWT (bez ciasteczka i bez CSRF)
+# Wariant API: token API (bez ciasteczka i bez CSRF)
 TOKEN=$(curl -s -H 'Content-Type: application/json' \
   -d '{"login":"admin-...","password":"..."}' \
   http://127.0.0.1:38080/api/auth/token | jq -r '.access_token')
@@ -1044,7 +1044,7 @@ curl -s -o /dev/null -w '%{http_code}\n' \
   -H "Authorization: Bearer $TOKEN" http://127.0.0.1:38080/api/auth/me
 
 # Uprawnienia plików i logi JSON na stdout (bez katalogu logs/)
-stat -c '%a %n' jwt.key admin_start.txt 2>/dev/null
+stat -c '%a %n' pq.key admin_start.txt 2>/dev/null
 [ ! -e logs ] && echo "OK: brak katalogu logs"
 tail -n 5 server.log | jq -c .
 ```
@@ -1066,7 +1066,7 @@ nie została przypadkowo użyta. Testy API można rozszerzyć o:
   `ZSL:`), w tym kod nieistniejący, z innego dnia i już wydany,
 - próbę dostępu ucznia do `/api/admin/*` (403),
 - żądanie bez CSRF (403) i z obcym `Origin` (403),
-- wydanie tokenu JWT, żądanie Bearer bez CSRF, logout i ponowne żądanie
+- wydanie tokenu API, żądanie Bearer bez CSRF, logout i ponowne żądanie
   (401) oraz odrzucenie tokenu po zmianie hasła/dezaktywacji,
 - obecność nagłówków CSP/HSTS i brak danych wrażliwych w logach.
 
@@ -1079,8 +1079,8 @@ nie została przypadkowo użyta. Testy API można rozszerzyć o:
 | 403 przy POST | brak/nieprawidłowy `X-CSRF-Token` lub obcy `Origin` | pobierz token z `/api/auth/me`, ustaw poprawny `Host`/`Origin` |
 | 403 `password_change_required` | konto ma hasło startowe | zmień hasło przez `/api/auth/change-password` |
 | 401 po restarcie | sesja wygasła lub użytkownik dezaktywowany | zaloguj ponownie |
-| 401 na tokenie JWT | token wygasł (15 min), został unieważniony przez logout/zmianę hasła/dezaktywację, usunięto `jwt.key` lub baza nie ma wiersza sesji JWT | pobierz nowy token przez `/api/auth/token`; nie próbuj „naprawiać” tokenu |
-| `jwt.key` należy do roota lub usługa nie może go odczytać | plik utworzony przez innego użytkownika | `chown zsl-order:zsl-order jwt.key && chmod 600 jwt.key`, restart (aplikacja sama wymusza tryb 0600, ale nie właściciela) |
+| 401 na tokenie token API (ML-DSA-65) | token wygasł (15 min), został unieważniony przez logout/zmianę hasła/dezaktywację, usunięto `pq.key` lub baza nie ma wiersza sesji token API (ML-DSA-65) | pobierz nowy token przez `/api/auth/token`; nie próbuj „naprawiać” tokenu |
+| `pq.key` należy do roota lub usługa nie może go odczytać | plik utworzony przez innego użytkownika | `chown zsl-order:zsl-order pq.key && chmod 600 pq.key`, restart (aplikacja sama wymusza tryb 0600, ale nie właściciela) |
 | brak logów w `journalctl -u zsl-order` | usługa nie startuje lub `StandardOutput` nadpisany | sprawdź `systemctl status zsl-order` i `journalctl -u zsl-order -n 100`; aplikacja pisze JSON na stdout, nie tworzy `logs/` |
 | brak stron/404 na CSS/JS | brak `frontend/` w katalogu roboczym | symlink lub kopia `frontend/` |
 | `database is locked` | zbyt wiele zapisów / inne połączenie | zwiększ `busy_timeout` (w kodzie 5 s), ogranicz `max_connections`, sprawdź inne procesy |
@@ -1095,14 +1095,14 @@ nie została przypadkowo użyta. Testy API można rozszerzyć o:
   bootstrap utworzy nowe przy starcie — ale to operacja ryzykowna).
   Bezpieczniej: przywróć dostęp przez administratora systemu i backup.
 - **Podejrzenie przejęcia konta:** dezaktywuj konto (unieważnia sesje
-  cookie i JWT), zmień hasło/reset, przejrzyj audyt, sprawdź logi proxy,
+  cookie i token API (ML-DSA-65)), zmień hasło/reset, przejrzyj audyt, sprawdź logi proxy,
   rozważ unieważnienie wszystkich sesji (usunięcie wpisów `sessions`).
-- **Wyciek tokenu JWT:** usuń powiązany wiersz z `sessions` (albo
-  wszystkie wpisy JWT: `token_hash` zaczynające się od skrótu
+- **Wyciek tokenu API:** usuń powiązany wiersz z `sessions` (albo
+  wszystkie wpisy token API (ML-DSA-65): `token_hash` zaczynające się od skrótu
   `sha256("jwt:...")`; praktycznie `DELETE FROM sessions`), zmień hasło
   konta. Token i tak wygaśnie po 15 minutach.
-- **Podejrzenie wycieku `jwt.key`:** zatrzymaj usługę, usuń `jwt.key`,
-  uruchom ponownie (nowy sekret), co unieważnia wszystkie tokeny JWT;
+- **Podejrzenie wycieku `pq.key`:** zatrzymaj usługę, usuń `pq.key`,
+  uruchom ponownie (nowy sekret), co unieważnia wszystkie tokeny API;
   przeanalizuj dostęp do hosta i logi. Sesje ciasteczkowe pozostają
   ważne — w razie potrzeby usuń je z `sessions`.
 - **Kompromitacja bazy:** unieważnij wszystkie sesje (`DELETE FROM
@@ -1110,7 +1110,7 @@ nie została przypadkowo użyta. Testy API można rozszerzyć o:
   incydent zgodnie z procedurą szkoły.
 - **Awaria dysku:** odtwórz binarkę, `frontend/`, `config.json` i ostatni
   backup bazy; sprawdź uprawnienia; przetestuj logowanie i zamówienie.
-  `jwt.key` możesz odtworzyć (zostanie wygenerowany) — spowoduje to
+  `pq.key` możesz odtworzyć (zostanie wygenerowany) — spowoduje to
   unieważnienie tokenów.
 
 ## 14. Skalowanie i ograniczenia wdrożenia

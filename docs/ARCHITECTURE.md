@@ -57,16 +57,16 @@ rozdzielanie usług.
 | `src/config.rs` | wczytywanie `.env` i `config.json`, walidacja trybu wdrożenia, `PUBLIC_URL`, zaufanych proxy, `CLIENT_IP_HEADER` i `sqlite_url()` |
 | `src/client_ip.rs` | ustalanie adresu klienta: gniazdo TCP w `local`, `CF-Connecting-IP` od zaufanego proxy w `tunnel`, `X-Forwarded-For`/`X-Real-IP` tylko od `TRUSTED_PROXIES` |
 | `src/guard.rs` | walidacja `Host` i `Origin` dla obu trybów wdrożenia |
-| `src/state.rs` | `AppState`: pula DB, konfiguracja, dummy hash, limiter logowania, sekret JWT |
+| `src/state.rs` | `AppState`: pula DB, konfiguracja, dummy hash, limiter logowania, ziarno klucza ML-DSA-65 |
 | `src/db.rs` | schemat, indeksy, seed ustawień i menu, czyszczenie, bootstrap admina, audyt, ustawienia |
-| `src/auth.rs` | sesje cookie i Bearer, JWT (claims, podpis, weryfikacja), CSRF, guardy ról, limiter logowania |
-| `src/security.rs` | Argon2id, generatory loginów/haseł/kodów, SHA-256 tokenów, sekret `jwt.key`, porównanie w czasie stałym |
+| `src/auth.rs` | sesje cookie i Bearer, token API (ML-DSA-65) (claims, podpis, weryfikacja), CSRF, guardy ról, limiter logowania |
+| `src/security.rs` | Argon2id, generatory loginów/haseł/kodów, SHA-256 tokenów, sekret `pq.key`, porównanie w czasie stałym |
 | `src/password_policy.rs` | jedno źródło polityki haseł: minima dla ucznia (10) i personelu (12), limit 128, komunikat wymagań |
 | `src/logging.rs` | inicjalizacja `tracing` (JSON na stdout, journald), middleware logujące żądania; adres klienta tylko po `LOG_CLIENT_IP=1` |
 | `src/netinfo.rs` | adres dostępowy w sieci lokalnej wyliczany z adresu nasłuchu (log startowy) |
 | `src/util.rs` | czas UTC, doba i godziny w `Europe/Warsaw`, formatowanie dat, walidacja `HH:MM` |
 | `src/error.rs` | `AppError`, spójne odpowiedzi JSON, mapowanie błędów SQL/Argon2/IO, logowanie błędów wewnętrznych |
-| `src/handlers/auth.rs` | login, wydanie tokenu JWT, logout, `me`, zmiana hasła, logowanie zdarzeń bezpieczeństwa |
+| `src/handlers/auth.rs` | login, wydanie tokenu API, logout, `me`, zmiana hasła, logowanie zdarzeń bezpieczeństwa |
 | `src/handlers/public.rs` | publiczne informacje o stołówce i `/api/healthz` |
 | `src/handlers/menu.rs` | menu ucznia i personelu, CRUD pozycji, szybka korekta stanu (`/menu/:id/stock`) |
 | `src/handlers/orders.rs` | składanie/anulowanie zamówień z rezerwacją stanu, limity przerw, QR, kolejka kuchni, pickup, zmiana statusów, raport |
@@ -106,9 +106,9 @@ Kolejność warstw (od zewnątrz):
      - sprawdzenie wygaśnięcia i `active`,
      - weryfikacja CSRF dla metod zmieniających stan,
      - odświeżenie `last_seen_at` maks. raz na 5 minut,
-   - **`Authorization: Bearer <JWT>`**:
-     - weryfikacja HS256, `iss`, `aud`, `exp` i rozmiaru tokenu,
-     - `jti` → `token_hash = SHA-256("jwt:" + jti)` → wiersz `sessions`,
+   - **`Authorization: Bearer <token API (ML-DSA-65)>`**:
+     - weryfikacja ML-DSA-65 (FIPS 204), `iss`, `aud`, `exp` i rozmiaru tokenu,
+     - `jti` → `token_hash = SHA3-256("jwt:" + jti)` → wiersz `sessions`,
      - zgodność `sub`/`login`/`role`/`code` z aktualnym kontem,
      - sprawdzenie `active` i wygaśnięcia; brak CSRF (przeglądarka nie
        dołącza nagłówka automatycznie),
@@ -138,26 +138,26 @@ POST /api/auth/login
   → Set-Cookie + JSON {user, csrf_token}
 ```
 
-### 5.2. Token API (JWT)
+### 5.2. Token API (token API (ML-DSA-65))
 
 ```text
 POST /api/auth/token
   → ta sama weryfikacja hasła i limiter co login
   → wygeneruj jti (16 B) + claims (sub, login, role, code, iss, aud, iat, exp)
-  → podpisz HS256 sekretem z jwt.key
-  → zapisz SHA-256("jwt:" + jti) w sessions (csrf_token = '', TTL 15 min)
+  → podpisz ML-DSA-65 (FIPS 204) sekretem z pq.key
+  → zapisz SHA3-256("jwt:" + jti) w sessions (csrf_token = '', TTL 15 min)
   → audyt token_issued + JSON {access_token, token_type, expires_in, user}
 
 Żądanie chronione:
-Authorization: Bearer <JWT>
+Authorization: Bearer <token API (ML-DSA-65)>
   → auth_middleware: weryfikacja podpisu/iss/aud/exp
-  → odczyt sesji po SHA-256("jwt:" + jti)
+  → odczyt sesji po SHA3-256("jwt:" + jti)
   → zgodność claims z aktualnym kontem + active
   → bez CSRF (nagłówek nie jest wysyłany automatycznie)
 ```
 
-Dzięki wpisowi w `sessions` token JWT można unieważnić natychmiast —
-tak samo jak sesję ciasteczkową. `jwt.key` jest wczytywany przy starcie;
+Dzięki wpisowi w `sessions` token API można unieważnić natychmiast —
+tak samo jak sesję ciasteczkową. `pq.key` jest wczytywany przy starcie;
 jego usunięcie i restart unieważnia wszystkie tokeny.
 
 ### 5.3. Złożenie zamówienia
@@ -338,10 +338,10 @@ hasła — **nie zawiera hasła**. System nie przechowuje haseł jawnych.
 - Każdy wpis ma `timestamp`, `level` i `fields` (m.in. `event`, `method`,
   `path`, `status`, `latency_ms`).
 - Zdarzenia: start/konfiguracja/baza/serwer, logowania (sukces,
-  `login_failed`, `login_locked`), wydanie tokenu JWT, zmiany haseł,
+  `login_failed`, `login_locked`), wydanie tokenu API, zmiany haseł,
   generowanie/aktualizacja/usuwanie kont, reset hasła, eksport CSV, błędy
   wewnętrzne i błędy zapisu audytu.
-- **Nigdy** nie logujemy haseł, tokenów sesji/CSRF/JWT, sekretu `jwt.key`,
+- **Nigdy** nie logujemy haseł, tokenów sesji/CSRF/token API (ML-DSA-65), sekretu `pq.key`,
   ciasteczek ani ciał żądań. Logowanie żądań nie zapisuje parametrów
   zapytania. Adres IP występuje wyłącznie w zdarzeniach bezpieczeństwa
   (`login_failed`, `login_locked`, `pickup_locked`), a zamiast loginu
@@ -445,7 +445,7 @@ main()
       → cleanup (sesje wygasłe, audyt > 90 dni)
       → ensure_initial_admin (tylko gdy brak adminów)
   → dummy_hash (Argon2id)
-  → load_or_create_jwt_secret("jwt.key") (0600, 64+ hex)
+  → load_or_create_jwt_secret("pq.key") (0600, 64+ hex)
   → build_router(state)
   → TcpListener::bind(BIND_ADDR)
       └─ przy błędzie: czytelny błąd i zakończenie, bez fallbacku
@@ -462,8 +462,8 @@ trybach zakończy się błędem, gdy port jest zajęty.
 | --- | --- | --- |
 | SQLite zamiast PostgreSQL | zero administracji, łatwy backup, wystarcza dla jednej stołówki | jeden zapisujący proces, brak replikacji |
 | własne sesje w DB | pełna kontrola, natychmiastowe unieważnianie | dodatkowy odczyt DB na żądanie |
-| JWT tylko jako drugi kanał | wygoda klientów API bez rezygnacji z ciasteczek `HttpOnly` | dwa warianty w middleware, krótki TTL 15 min |
-| sesja DB także dla JWT | natychmiastowa rewokacja (logout/zmiana hasła/dezaktywacja) | wpis w `sessions` na każdy token |
+| token API (ML-DSA-65) tylko jako drugi kanał | wygoda klientów API bez rezygnacji z ciasteczek `HttpOnly` | dwa warianty w middleware, krótki TTL 15 min |
+| sesja DB także dla token API (ML-DSA-65) | natychmiastowa rewokacja (logout/zmiana hasła/dezaktywacja) | wpis w `sessions` na każdy token |
 | SHA-256 tokenów sesji | wyciek bazy nie ujawnia ciasteczek | brak możliwości odzyskania tokenu (nie jest potrzebny) |
 | CSRF + origin guard | ochrona podwójna dla przeglądarki | klienci Bearer są zwolnieni z CSRF |
 | brak rejestracji | zero danych osobowych, kontrola kont | ręczne generowanie kont |
@@ -490,7 +490,7 @@ przez NFS — SQLite nie jest do tego przeznaczony.
 ## 12. Testowalność
 
 - Testy jednostkowe w modułach `config`, `security`, `auth`, `util`,
-  `stock`, `handlers::admin` (`cargo test`), w tym roundtrip JWT,
+  `stock`, `handlers::admin` (`cargo test`), w tym roundtrip token API (ML-DSA-65),
   odrzucenie złego sekretu/wygaśnięcia, escapowanie CSV i ochrona przed
   formułami, 20 równoległych rezerwacji ostatniej sztuki, reset stanu w
   dniach zmiany czasu i zwrot tylko z dzisiejszego zamówienia.

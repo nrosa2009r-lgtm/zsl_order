@@ -58,7 +58,7 @@ dlaczego).
       należy do `root:zsl-order` i **nie zawiera** prawdziwych haseł.
 - [ ] `DEPLOY_MODE=local`, `BIND_ADDR` ustawiony świadomie,
       `COOKIE_SECURE=auto`; `PUBLIC_URL` zgodny z adresem pilotażu.
-- [ ] `jwt.key` utworzony automatycznie, uprawnienia `0600`; nie ma go
+- [ ] `pq.key` utworzony automatycznie, uprawnienia `0600`; nie ma go
       w repozytorium ani w kopii udostępnianej przez czat.
 - [ ] `admin_start.txt` ma `0600`, został odebrany, a po pierwszej
       zmianie hasła usunięty; sprawdzono, że nie jest serwowany przez
@@ -67,7 +67,7 @@ dlaczego).
       drugie konto administratora awaryjnego.
 - [ ] Hasła kont kuchni i uczniów są unikalne, losowe i przekazywane
       wyłącznie kartką/CSV według procedury z instrukcji.
-- [ ] Sprawdzono uprawnienia plików: baza, `-wal`, `-shm`, `jwt.key`,
+- [ ] Sprawdzono uprawnienia plików: baza, `-wal`, `-shm`, `pq.key`,
       `admin_start.txt`, katalog backupów — bez dostępu dla
       nieuprawnionych.
 - [ ] Klucze i sekrety nie trafiły do Git, czatu, e-maila, chmury ani
@@ -173,7 +173,7 @@ dlaczego).
       odtworzenia systemu.
 - [ ] **Wyłącznik awaryjny**: przećwiczono unieważnienie sesji
       (`DELETE FROM sessions` lub panel), dezaktywację konta, zatrzymanie
-      usługi i unieważnienie `jwt.key`; opisano skutki i czas reakcji.
+      usługi i unieważnienie `pq.key`; opisano skutki i czas reakcji.
 - [ ] **Zgłaszanie naruszeń**: znana ścieżka przez szkołę do IOD i
       organu nadzorczego, termin **72 godzin**, szablon zgłoszenia,
       rejestr incydentów i osoby kontaktowe.
@@ -220,7 +220,7 @@ dlaczego).
       ani IndexedDB.
 - [ ] Polityka haseł i resetów jest znana; wymuszona zmiana hasła przy
       pierwszym logowaniu działa.
-- [ ] Obrót sekretów (`jwt.key`, hasła administracyjne, ewentualne
+- [ ] Obrót sekretów (`pq.key`, hasła administracyjne, ewentualne
       klucze Cloudflare) zaplanowany i przećwiczony.
 - [ ] Dostęp do bazy, backupów i panelu admina ograniczony do minimum;
       konta administracyjne imienne, nie wspólne.
@@ -282,7 +282,7 @@ dlaczego).
 - [ ] Wykonano **skan OWASP ZAP przez tunel**, test z kilku telefonów i
       test kamery QR po HTTPS (jeśli używana).
 - [ ] Plan awaryjny: wyłączenie Access, zatrzymanie tunelu, unieważnienie
-      sesji, dezaktywacja kont, obrót `jwt.key` i powrót do trybu
+      sesji, dezaktywacja kont, obrót `pq.key` i powrót do trybu
       lokalnego są opisane i przetestowane.
 - [ ] Zgłaszanie naruszeń przez szkołę (72 h) obejmuje dostawcę tunelu;
       znany jest zakres danych widocznych przez Cloudflare.

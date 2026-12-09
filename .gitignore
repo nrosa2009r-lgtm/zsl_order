@@ -16,7 +16,9 @@ baza.db
 # Jednorazowe dane startowego administratora
 admin_start.txt
 
-# Sekret HMAC do podpisywania tokenów JWT (tworzony automatycznie, 0600)
+# Sekret/ziarno klucza postkwantowego ML-DSA-65 do tokenów API (tworzony automatycznie, 0600)
+pq.key
+# Zgodnościowo: dawny plik sekretu JWT/HMAC (nieużywany w nowym mechanizmie)
 jwt.key
 
 # Logi techniczne aplikacji

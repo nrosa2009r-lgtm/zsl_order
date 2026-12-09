@@ -31,6 +31,9 @@ jsonwebtoken = "9"
 tower-http = { version = "0.5", features = ["fs", "limit"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json", "time"] }
+ml-dsa = { version = "0.1.2", features = ["rand_core"] }
+base64 = "0.22"
+sha3 = "0.10"
 
 [profile.release]
 opt-level = 3       # Maksymalna optymalizacja pod kątem szybkości kodu

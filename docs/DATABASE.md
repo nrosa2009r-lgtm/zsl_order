@@ -89,18 +89,18 @@ CREATE INDEX IF NOT EXISTS sessions_expiry_idx ON sessions(expires_at);
 
 | Kolumna | Opis |
 | --- | --- |
-| `token_hash` | SHA-256 tokenu sesji (hex) dla cookie albo SHA-256(`"jwt:" + jti`) dla tokenu JWT; jawny token tylko u klienta |
+| `token_hash` | SHA3-256 tokenu sesji (hex) dla cookie albo SHA-256(`"jwt:" + jti`) dla tokenu API; jawny token tylko u klienta |
 | `user_id` | właściciel sesji |
-| `csrf_token` | losowy token CSRF (jawny, potrzebny do porównania); pusty dla wierszy JWT |
+| `csrf_token` | losowy token CSRF (jawny, potrzebny do porównania); pusty dla wierszy token API (ML-DSA-65) |
 | `created_at` | Unix UTC |
-| `expires_at` | Unix UTC; dla JWT `now + 900` |
+| `expires_at` | Unix UTC; dla token API (ML-DSA-65) `now + 900` |
 | `last_seen_at` | Unix UTC; odświeżane maks. co 5 min |
 
 Tabela obsługuje **dwa rodzaje sesji**: ciasteczkowe (TTL
-`session_hours`) i JWT (TTL 15 min). Wiersz JWT jest tworzony przy
+`session_hours`) i token API (ML-DSA-65) (TTL 15 min). Wiersz token API (ML-DSA-65) jest tworzony przy
 `POST /api/auth/token`, a usuwany przy logout Bearer, zmianie hasła,
 dezaktywacji konta lub twardym usunięciu użytkownika. Dzięki temu token
-JWT działa jak referencja do sesji i można go unieważnić natychmiast.
+token API (ML-DSA-65) działa jak referencja do sesji i można go unieważnić natychmiast.
 
 Wygasłe sesje (oba rodzaje) są usuwane przy logowaniu, wydaniu tokenu
 i starcie aplikacji.
@@ -408,7 +408,7 @@ Unieważnienie wszystkich sesji (np. incydent):
 DELETE FROM sessions;
 ```
 
-Powyższe usuwa także wiersze JWT — wszystkie wydane tokeny dostępu
+Powyższe usuwa także wiersze token API (ML-DSA-65) — wszystkie wydane tokeny dostępu
 natychmiast przestają działać (oprócz tych, które i tak wygasły).
 Unieważnienie pojedynczego tokenu wymaga znajomości `jti`; praktycznie
 wygodniej wylogować sesję przez API lub usunąć wiersze danego
@@ -449,7 +449,7 @@ tylko sesje i blokuje logowanie (tak samo w trybie masowym).
 
 Automatyczne:
 
-- sesje wygasłe (cookie i JWT) — przy logowaniu, wydaniu tokenu i starcie,
+- sesje wygasłe (cookie i token API (ML-DSA-65)) — przy logowaniu, wydaniu tokenu i starcie,
 - audyt starszy niż 90 dni — przy starcie.
 
 Ręczne (zalecane, zgodnie z polityką szkoły):

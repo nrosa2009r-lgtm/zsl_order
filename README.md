@@ -61,9 +61,10 @@ pseudonimowym kodem (`display_code`). Płatność odbywa się przy ladzie
   raz — po wydaniu skan zwraca błąd.
 - **Bezpieczne sesje**: tokeny 256-bit, w bazie tylko skrót SHA-256,
   ciasteczka `HttpOnly` + `SameSite=Strict`, opcjonalnie `Secure`.
-- **Tokeny API JWT**: krótkotrwałe tokeny HS256 (15 min) dla klientów
-  API, powiązane z sesją w bazie — logout i zmiana hasła unieważniają je
-  natychmiast. Sekret w `jwt.key` (0600, poza repozytorium).
+- **Tokeny API (postkwantowe)**: krótkotrwałe tokeny podpisywane algorytmem
+  **ML-DSA-65 (FIPS 204)**, 15 min dla klientów API, powiązane z sesją w bazie —
+  logout i zmiana hasła unieważniają je natychmiast. Ziarno klucza w `pq.key`
+  (0600, poza repozytorium).
 - **Ochrona CSRF**: token per sesja + nagłówek `X-CSRF-Token` + kontrola
   pochodzenia żądania i `Sec-Fetch-Site`.
 - **RBAC**: student, kitchen, admin; każdy endpoint ma jawny guard roli.
@@ -113,7 +114,8 @@ wydrukowany/wręczony login i hasło od administratora lub wychowawcy.
 | HTTP | Axum 0.7 / Tokio 1 | lekki, asynchroniczny serwer |
 | Baza | SQLite (sqlx 0.8) | WAL, klucze obce, transakcje |
 | Hasła | Argon2id (`argon2` 0.5) | losowa sól, domyślne parametry |
-| Tokeny | `rand` 0.9 + `sha2` + `hex` | sesje, CSRF, QR |
+| Tokeny sesji | `rand` 0.9 + `sha3` + `hex` | sesje, CSRF, QR (skrót SHA3-256) |
+| Podpis tokenów API | `ml-dsa` (ML-DSA-65 / FIPS 204) | postkwantowe podpisy tokenów dostępowych |
 | QR | `qrcode` 0.14 (SVG) | generowany po stronie serwera |
 | Czas | `chrono` + `chrono-tz` | UTC w bazie, doba `Europe/Warsaw` w statystykach |
 | Frontend | HTML + CSS + vanilla JS | bez frameworka, bez CDN, bez build-stepu |
@@ -395,7 +397,7 @@ Uwagi:
   zmieniających stan; porównanie w czasie stałym. Dodatkowo `Origin` musi
   zgadzać się z `PUBLIC_URL` lub bieżącym `Host` (w `local`), a w `tunnel`
   `Host` musi wskazywać `PUBLIC_URL` albo loopback.
-- JWT: HS256, TTL 15 min, sekret `jwt.key` (0600); każdy token ma wiersz
+- Token API: ML-DSA-65 (postkwantowy, FIPS 204), TTL 15 min, ziarno klucza `pq.key` (0600); każdy token ma wiersz
   w `sessions`, więc logout/zmiana hasła/dezaktywacja unieważnia go
   natychmiast. Bearer nie wymaga CSRF; `origin_guard` nadal działa.
 - Dodatkowo: blokada `Sec-Fetch-Site: cross-site` i niezgodnego `Origin`.
@@ -452,9 +454,9 @@ cargo build --locked                     # binarka do smoke testów
 ```
 
 Testy jednostkowe obejmują m.in. roundtrip hasła Argon2, losowość tokenów,
-porównanie w czasie stałym, roundtrip JWT i odrzucenie złego
+porównanie w czasie stałym, roundtrip token API (ML-DSA-65) i odrzucenie złego
 sekretu/wygaśnięcia, walidację godziny odbioru oraz escapowanie CSV.
-Testy end-to-end (API + role + CSRF + JWT + QR + statystyki + eksport +
+Testy end-to-end (API + role + CSRF + token API (ML-DSA-65) + QR + statystyki + eksport +
 usuwanie kont) wykonuje się na izolowanej kopii bazy; opis
 w [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#11-testy-i-smoke-test).
 
@@ -566,8 +568,8 @@ zsl-order/
     ├── config.rs          # config.json
     ├── state.rs           # AppState
     ├── db.rs              # schemat, seed, audyt, bootstrap admina
-    ├── auth.rs            # sesje cookie, JWT, CSRF, role, limiter
-    ├── security.rs        # Argon2, tokeny, kody, sekret jwt.key
+    ├── auth.rs            # sesje cookie, token API (ML-DSA-65), CSRF, role, limiter
+    ├── security.rs        # Argon2, tokeny, kody, sekret pq.key
     ├── logging.rs         # tracing JSON na stdout (journald)
     ├── util.rs            # czas, walidacje
     ├── error.rs           # spójne błędy JSON
@@ -582,7 +584,7 @@ zsl-order/
 Aplikacja nie tworzy katalogu `logs/`. Logi to JSON na stdout, który
 systemd zapisuje w journald; ogranicz go przez `SystemMaxUse` i
 `MaxRetentionSec` (przykład w [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)).
-`jwt.key` — sekret HMAC do tokenów JWT — powstaje przy pierwszym
+`pq.key` — ziarno klucza ML-DSA-65 do tokenów API — powstaje przy pierwszym
 uruchomieniu z uprawnieniami `0600`.
 
 ## Dokumentacja

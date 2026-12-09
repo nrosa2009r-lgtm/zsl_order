@@ -183,7 +183,7 @@ Ustaw `BIND_ADDR` na adres, który ma być dostępny w sieci szkolnej.
 Aby ograniczyć dostęp wyłącznie do samego serwera, użyj
 `127.0.0.1:3000`.
 
-> Nie wpisuj w `.env` haseł ani tokenów. Sekret JWT (`jwt.key`) tworzy
+> Nie wpisuj w `.env` haseł ani tokenów. Klucz postkwantowy ML-DSA-65 (`pq.key`) tworzy
 > sama aplikacja przy pierwszym starcie.
 
 ### 2.4. Usługa systemd
@@ -530,13 +530,13 @@ W panelu **Konta** znajdź konto i wybierz **Reset hasła**. System wyświetli
 nowe hasło jednorazowo. Przekaż je uczniowi w bezpieczny sposób; przy
 następnym logowaniu wymuszona będzie zmiana.
 
-Reset hasła unieważnia wszystkie sesje i tokeny JWT danego konta. Uczeń
+Reset hasła unieważnia wszystkie sesje i tokeny API danego konta. Uczeń
 musi zalogować się ponownie.
 
 ### 4.5. Blokada i dezaktywacja konta
 
 - **Dezaktywacja** (`active = false`) blokuje logowanie i natychmiast
-  unieważnia wszystkie sesje oraz tokeny JWT.
+  unieważnia wszystkie sesje oraz tokeny API.
 - **Zmiana roli** również unieważnia sesje — użytkownik musi zalogować
   się ponownie z nowymi uprawnieniami.
 - **Twarde usunięcie** konta usuwa konto, jego sesje i dane osobowe
@@ -576,7 +576,7 @@ Zasady bezpieczeństwa:
 ### 4.7. Unieważnianie sesji
 
 W panelu kont wybierz **Unieważnij sesje**. To wylogowuje użytkownika ze
-wszystkich urządzeń i unieważnia tokeny JWT. Użyj, gdy podejrzewasz
+wszystkich urządzeń i unieważnia tokeny API. Użyj, gdy podejrzewasz
 wyciek hasła lub zgubiono telefon/tablet.
 
 ### 4.8. Zdejmowanie blokady nieodebranych
@@ -1193,7 +1193,7 @@ Najczęstsze przyczyny:
 - port zajęty (`ss -ltnp | grep 3000`),
 - brak prawa zapisu do `/var/lib/zsl-order`,
 - brak `frontend/` względem katalogu roboczego,
-- `jwt.key` należy do innego użytkownika,
+- `pq.key` należy do innego użytkownika,
 - w trybie `tunnel` `BIND_ADDR` nie jest pętlą lub brak `PUBLIC_URL`.
 
 ### 10.6. 502 / brak odpowiedzi za proxy
@@ -1289,10 +1289,10 @@ potwierdzony przez osobę odpowiedzialną.
 ### 11.3. Pliki i uprawnienia
 
 - [ ] `/var/lib/zsl-order` ma `0700`, właściciel `zsl-order`.
-- [ ] `baza.db`, `jwt.key`, `admin_start.txt` mają `0600`.
+- [ ] `baza.db`, `pq.key`, `admin_start.txt` mają `0600`.
 - [ ] `/etc/zsl-order/zsl-order.env` ma `0640`, `root:zsl-order`.
 - [ ] `/opt/zsl-order` i `frontend/` są tylko do odczytu dla usługi.
-- [ ] W repozytorium nie ma `.env`, `jwt.key`, `*.db`, `admin_start.txt`
+- [ ] W repozytorium nie ma `.env`, `pq.key`, `*.db`, `admin_start.txt`
       ani kopii zapasowych.
 
 ### 11.4. Kopie i retencja

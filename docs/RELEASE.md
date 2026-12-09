@@ -39,7 +39,7 @@ scripts/smoke-bulk-users.sh
 Dodatkowo:
 
 - [ ] Test odtworzenia backupu na drugiej maszynie (`integrity_check` = `ok`).
-- [ ] Sprawdzenie, że `git ls-files` nie zawiera `baza.db`, `jwt.key`,
+- [ ] Sprawdzenie, że `git ls-files` nie zawiera `baza.db`, `pq.key`,
       `admin_start.txt`, `config.json`, `.env` ani kopii zapasowych.
 - [ ] Przegląd diffu pod kątem sekretów, adresów IP i danych osobowych.
 - [ ] Wpis w `CHANGELOG.md` z datą i zakresem zmian.
@@ -97,7 +97,7 @@ Nie dodawaj do opisu danych uczniów, adresów IP ani sekretów.
 Przy podatności:
 
 - przygotuj poprawkę jako `PATCH`, bez zbędnych zmian funkcjonalnych,
-- przećwicz scenariusz unieważnienia sesji i rotacji `jwt.key`,
+- przećwicz scenariusz unieważnienia sesji i rotacji `pq.key`,
 - nie publikuj szczegółów wykorzystania przed wdrożeniem poprawki,
 - po wdrożeniu opisz problem w `CHANGELOG.md` i, jeśli wymagane,
   przekaż zgłoszenie przez szkołę zgodnie z procedurą 72 h.

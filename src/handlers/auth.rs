@@ -220,9 +220,10 @@ pub async fn login(
     ))
 }
 
-/// Wydaje krótkotrwały token JWT do uwierzytelniania API przez
-/// `Authorization: Bearer`. Token jest powiązany z rekordem sesji, więc
-/// można go natychmiast unieważnić (logout, zmiana hasła, dezaktywacja).
+/// Wydaje krótkotrwały token dostępu API (podpis ML-DSA-65, postkwantowy)
+/// do uwierzytelniania przez `Authorization: Bearer`. Token jest powiązany
+/// z rekordem sesji, więc można go natychmiast unieważnić (logout, zmiana
+/// hasła, dezaktywacja).
 pub async fn token(
     State(state): State<Arc<AppState>>,
     Extension(client): Extension<ClientIp>,
@@ -231,9 +232,9 @@ pub async fn token(
     let row = authenticate(&state, client.0, &body.login, &body.password).await?;
 
     let now = util::now();
-    let expires_at = now + auth::JWT_TTL_SECONDS;
+    let expires_at = now + auth::TOKEN_TTL_SECONDS;
     let (access_token, jti) = auth::encode_access_token(
-        &state.jwt_secret,
+        &state.pq_keys,
         row.id,
         &row.login,
         &row.role,
@@ -273,15 +274,15 @@ pub async fn token(
         &state.db,
         Some(row.id),
         "token_issued",
-        "Wydano token dostępu JWT",
+        "Wydano token dostępu API (ML-DSA-65)",
     )
     .await;
-    tracing::info!(user_id = row.id, role = %row.role, "Wydano token dostępu JWT");
+    tracing::info!(user_id = row.id, role = %row.role, "Wydano token dostępu API (ML-DSA-65)");
 
     Ok(Json(TokenResponse {
         access_token,
         token_type: "Bearer",
-        expires_in: auth::JWT_TTL_SECONDS,
+        expires_in: auth::TOKEN_TTL_SECONDS,
         user: UserView {
             login: row.login,
             role: row.role,

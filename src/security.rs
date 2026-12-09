@@ -5,13 +5,15 @@ use argon2::{
 };
 use rand::Rng;
 use rand_core::OsRng;
-use sha2::{Digest, Sha256};
+use sha3::{Digest, Sha3_256};
 use std::fs;
 use std::io::{ErrorKind, Write};
 use std::path::Path;
 
-/// Plik z sekretem HMAC używanym do podpisywania tokenów JWT.
-pub const JWT_SECRET_FILE: &str = "jwt.key";
+/// Plik z ziarnem (seed) klucza ML-DSA-65 używanym do podpisywania tokenów API.
+/// Format: 64 znaki hex (32 bajty seeda). Plik ma uprawnienia 0600.
+pub const PQ_KEY_FILE: &str = "pq.key";
+
 
 /// Alfabet bez znaków mylonych (0/O, 1/l/I).
 pub const SAFE_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
@@ -92,42 +94,44 @@ pub fn random_hex(bytes: usize) -> String {
     hex::encode(buf)
 }
 
-/// Sesje przechowujemy jako SHA-256 tokenu — wyciek bazy nie ujawnia
-/// aktywnych ciasteczek.
+/// Sesje (cookie i tokeny API) przechowujemy jako skrót SHA3-256.
+/// Wyciek bazy nie ujawnia aktywnych tokenów.
 pub fn hash_token(token: &str) -> String {
-    let mut hasher = Sha256::new();
+    let mut hasher = Sha3_256::new();
     hasher.update(token.as_bytes());
     hex::encode(hasher.finalize())
 }
 
-/// Wczytuje sekret JWT z pliku albo tworzy go bezpiecznie przy pierwszym
-/// uruchomieniu. Plik ma uprawnienia `0600` i nie jest wersjonowany.
-///
-/// Sekret ma postać co najmniej 64 znaków hex (32 bajty entropii).
-/// Usunięcie pliku unieważnia wszystkie wydane tokeny JWT.
-pub fn load_or_create_jwt_secret(path: &Path) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+/// Wczytuje lub tworzy ziarno (32 bajty / 64 znaki hex) klucza ML-DSA-65.
+/// Plik ma uprawnienia `0600` i nie jest wersjonowany.
+/// Usunięcie pliku unieważnia wszystkie wydane tokeny API (nowa para kluczy
+/// zostanie wygenerowana przy następnym starcie).
+pub fn load_or_create_pq_seed(path: &Path) -> Result<[u8; 32], Box<dyn std::error::Error>> {
     match fs::read_to_string(path) {
         Ok(text) => {
-            // Plik mógł zostać utworzony lub skopiowany z szerszymi
-            // uprawnieniami — zawsze wymuszamy 0600.
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
                 fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
             }
-
-            let secret = text.trim();
-            if secret.len() < 64 || !secret.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            let seed_hex = text.trim();
+            if seed_hex.len() != 64 || !seed_hex.bytes().all(|b| b.is_ascii_hexdigit()) {
                 return Err(format!(
-                    "Plik {} nie zawiera poprawnego sekretu JWT (wymagane min. 64 znaki hex).",
+                    "Plik {} nie zawiera poprawnego ziarna klucza ML-DSA (wymagane 64 znaki hex).",
                     path.display()
                 )
                 .into());
             }
-            Ok(secret.as_bytes().to_vec())
+            let bytes = hex::decode(seed_hex)
+                .map_err(|_| format!("Plik {} zawiera nieprawidłowy hex.", path.display()))?;
+            let mut seed = [0u8; 32];
+            seed.copy_from_slice(&bytes);
+            Ok(seed)
         }
         Err(error) if error.kind() == ErrorKind::NotFound => {
-            let secret = random_hex(48);
+            let mut seed = [0u8; 32];
+            rand::rng().fill(seed.as_mut_slice());
+            let seed_hex = hex::encode(seed);
 
             let mut options = fs::OpenOptions::new();
             options.write(true).create_new(true);
@@ -136,10 +140,9 @@ pub fn load_or_create_jwt_secret(path: &Path) -> Result<Vec<u8>, Box<dyn std::er
                 use std::os::unix::fs::OpenOptionsExt;
                 options.mode(0o600);
             }
-
             match options.open(path) {
                 Ok(mut file) => {
-                    file.write_all(secret.as_bytes())?;
+                    file.write_all(seed_hex.as_bytes())?;
                     file.write_all(b"\n")?;
                     file.sync_all()?;
                     #[cfg(unix)]
@@ -147,20 +150,18 @@ pub fn load_or_create_jwt_secret(path: &Path) -> Result<Vec<u8>, Box<dyn std::er
                         use std::os::unix::fs::PermissionsExt;
                         let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
                     }
-                    Ok(secret.into_bytes())
+                    Ok(seed)
                 }
                 Err(error) if error.kind() == ErrorKind::AlreadyExists => {
-                    // Inny proces utworzył plik w międzyczasie — wczytaj go.
                     let text = fs::read_to_string(path)?;
-                    let secret = text.trim();
-                    if secret.len() < 64 || !secret.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-                        return Err(format!(
-                            "Plik {} nie zawiera poprawnego sekretu JWT.",
-                            path.display()
-                        )
-                        .into());
+                    let seed_hex = text.trim();
+                    if seed_hex.len() != 64 || !seed_hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                        return Err(format!("Plik {} nie zawiera poprawnego ziarna klucza ML-DSA.", path.display()).into());
                     }
-                    Ok(secret.as_bytes().to_vec())
+                    let bytes = hex::decode(seed_hex)?;
+                    let mut seed = [0u8; 32];
+                    seed.copy_from_slice(&bytes);
+                    Ok(seed)
                 }
                 Err(error) => Err(error.into()),
             }
@@ -220,24 +221,21 @@ mod tests {
     }
 
     #[test]
-    fn jwt_secret_is_created_and_reused() {
-        let path = std::env::temp_dir().join(format!("zsl-order-jwt-test-{}.key", random_hex(8)));
-        let first = load_or_create_jwt_secret(&path).expect("tworzenie sekretu");
-        let second = load_or_create_jwt_secret(&path).expect("odczyt sekretu");
+    fn pq_seed_is_created_and_reused() {
+        let path = std::env::temp_dir().join(format!("zsl-order-pq-test-{}.key", random_hex(8)));
+        let first = load_or_create_pq_seed(&path).expect("tworzenie seeda");
+        let second = load_or_create_pq_seed(&path).expect("odczyt seeda");
         assert_eq!(first, second);
-        assert!(first.len() >= 64);
+        assert_eq!(first.len(), 32);
 
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
-            let third = load_or_create_jwt_secret(&path).expect("odczyt sekretu 0644");
+            let third = load_or_create_pq_seed(&path).expect("odczyt seeda 0644");
             assert_eq!(first, third);
             let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
-            assert_eq!(
-                mode, 0o600,
-                "istniejący plik musi zostać utwardzony do 0600"
-            );
+            assert_eq!(mode, 0o600, "istniejący plik musi zostać utwardzony do 0600");
         }
 
         let _ = fs::remove_file(path);

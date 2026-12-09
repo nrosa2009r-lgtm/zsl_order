@@ -134,7 +134,7 @@ przez Cloudflare Tunnel.
 - Nocna retencja zamówień i audytu porcjami, uruchamiana po backupie.
 - Tryby wdrożenia `local` i `tunnel`, konfiguracja przez `.env`,
   `origin_guard` i obsługa zaufanego proxy.
-- Tokeny dostępowe JWT (15 min) powiązane z wierszem sesji, dzięki czemu
+- Tokeny dostępowe token API (ML-DSA-65) (15 min) powiązane z wierszem sesji, dzięki czemu
   logout, zmiana hasła i dezaktywacja konta unieważniają token.
 - Strukturalne logi JSON na stdout/journald oraz dziennik audytu zdarzeń
   bezpieczeństwa.
@@ -153,7 +153,7 @@ przez Cloudflare Tunnel.
   `no-store` dla odpowiedzi z sekretami.
 - `admin_start.txt` z uprawnieniami `0600`, nie jest serwowany przez HTTP
   i jest usuwany po pierwszej zmianie hasła.
-- Uprawnienia bazy, WAL i `jwt.key` `0600`, katalog stanu `0700`,
+- Uprawnienia bazy, WAL i `pq.key` `0600`, katalog stanu `0700`,
   zaostrzona jednostka systemd (`ProtectSystem`, `NoNewPrivileges`,
   `CapabilityBoundingSet=` itd.).
 - Polityka haseł: minimum 12 znaków (15 dla administratora), zakaz

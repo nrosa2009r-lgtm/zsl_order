@@ -117,11 +117,12 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let dummy_hash = security::hash_password("timing-equalization-dummy-password")
         .map_err(|error| format!("Nie udało się przygotować zabezpieczenia logowania: {error}"))?;
-    let jwt_secret =
-        security::load_or_create_jwt_secret(std::path::Path::new(security::JWT_SECRET_FILE))?;
+    let pq_seed =
+        security::load_or_create_pq_seed(std::path::Path::new(security::PQ_KEY_FILE))?;
+    let pq_keys = auth::PqTokenKeys::from_seed(pq_seed);
     tracing::info!(
-        file = security::JWT_SECRET_FILE,
-        "Sekret JWT wczytany (pliki 0600)"
+        file = security::PQ_KEY_FILE,
+        "Klucz postkwantowy ML-DSA-65 wczytany (plik 0600)"
     );
     let state = Arc::new(AppState {
         db: pool,
@@ -130,7 +131,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         login_limiter: auth::LoginLimiter::from_config(&config),
         pickup_limiter: auth::PickupLimiter::from_config(&config),
         bulk_limiter: auth::BulkActionLimiter::new(),
-        jwt_secret,
+        pq_keys,
         client_ip_warning: std::sync::Mutex::new(None),
     });
 

@@ -7,7 +7,7 @@ healthchecku). Rozmiar obrazu to około 150 MB.
 Aplikacja w kontenerze działa tak samo jak natywnie: nasłuchuje na
 `0.0.0.0:3000` (wewnątrz kontenera), zapisuje dane w katalogu roboczym `/data`, a `frontend/`
 jest dowiązaniem do `/app/frontend`. Katalog `/data` jest wolumenem, więc
-baza, klucz JWT i kopie zapasowe przeżywają restart i aktualizację obrazu.
+baza, klucz token API (ML-DSA-65) i kopie zapasowe przeżywają restart i aktualizację obrazu.
 
 ## 1. Wymagania
 
@@ -164,7 +164,7 @@ HTTP nie „przykleja” przeglądarki do HTTPS.
 
 | Ścieżka | Zawartość |
 | --- | --- |
-| wolumen `<projekt>_zsl-data` → `/data` | `baza.db` (+ WAL/SHM), `jwt.key`, `config.json`, `admin_start.txt`, `backups/` |
+| wolumen `<projekt>_zsl-data` → `/data` | `baza.db` (+ WAL/SHM), `pq.key`, `config.json`, `admin_start.txt`, `backups/` |
 | `/data/frontend` | dowiązanie do `/app/frontend` (tworzone przez entrypoint) |
 | `/app/zsl-order` | binarka (tylko do odczytu, `root:root`) |
 | `/app/frontend` | statyczne HTML/CSS/JS w obrazie |
@@ -247,7 +247,7 @@ docker compose up -d
 Dane w wolumenie pozostają; migracje bazy wykonują się przy starcie.
 Rollback: przebuduj obraz z poprzedniego taga/commita.
 
-Całkowity reset (uwaga: usuwa bazę, klucz JWT i konta):
+Całkowity reset (uwaga: usuwa bazę, klucz token API (ML-DSA-65) i konta):
 
 ```bash
 docker compose down -v

@@ -120,23 +120,21 @@ denial-of-service na warstwie sieci.
 - Wygasłe sesje są czyszczone przy logowaniu i starcie.
 - Brak „remember me” i brak sesji trwałych poza `session_hours`.
 
-### Tokeny dostępowe JWT (API)
+### Tokeny dostępowe Token API (postkwantowy)
 
 Obok sesji ciasteczkowej działa drugi, opcjonalny kanał: krótkotrwałe
-tokeny **JWT HS256** dla klientów API.
+tokeny dostępu podpisywane **postkwantowym ML-DSA-65 (FIPS 204)** dla klientów API.
 
 - Wydawanie: `POST /api/auth/token` po weryfikacji hasła (ten sam limiter
   i te same zabezpieczenia czasowe co logowanie).
-- TTL: **15 minut** (`JWT_TTL_SECONDS = 900`). Brak refresh tokenów;
+- TTL: **15 minut** (`TOKEN_TTL_SECONDS = 900`). Brak refresh tokenów;
   odświeżanie przez ponowne uwierzytelnienie.
+- Podpis: **ML-DSA-65** (FIPS 204, schemat postkwantowy oparty na kratach). Token ma format `pq1.<claims>.<podpis>`.
 - Claims: `sub`, `login`, `role`, `code`, `jti`, `iss`, `aud`, `iat`,
   `exp` — wyłącznie pseudonimowe identyfikatory, bez PII.
-- Sekret: plik **`jwt.key`** tworzony przy pierwszym starcie, 64+ znaki
-  hex, uprawnienia `0600` (wymuszane także przy każdym odczycie),
-  wpisany do `.gitignore`. Usunięcie pliku unieważnia wszystkie tokeny
-  (nowy sekret przy starcie).
+- Klucz: plik **`pq.key`** (ziarno 32 bajty / 64 znaki hex) tworzony przy pierwszym starcie, uprawnienia `0600` (wymuszane także przy każdym odczycie), wpisany do `.gitignore`. Usunięcie pliku unieważnia wszystkie tokeny (nowa para kluczy przy starcie).
 - Rewokacja: każdy token ma wiersz w `sessions` z
-  `token_hash = SHA-256("jwt:" + jti)`. Middleware wymaga zgodności
+  `token_hash = SHA3-256("jwt:" + jti)`. Middleware wymaga zgodności
   podpisu, `exp`, `iss`, `aud`, istnienia wiersza, `active` oraz
   aktualnych `login`/`role`/`code` z bazy. Dzięki temu logout, zmiana
   hasła, zmiana roli, dezaktywacja i usunięcie konta działają
@@ -388,7 +386,7 @@ CSP nie dopuszcza skryptów inline, `eval`, obcych domen ani ramek.
 - Middleware `request_log` zapisuje wyłącznie metodę, ścieżkę **bez
   query string**, status HTTP i czas odpowiedzi. **Nie** loguje
   nagłówków, ciasteczek, `Authorization`, `X-CSRF-Token`, ciał żądań,
-  adresów IP ani tokenów JWT.
+  adresów IP ani tokenów API.
 - Adres IP trafia do logów **wyłącznie** w zdarzeniach bezpieczeństwa:
   `login_failed`, `login_locked` i `pickup_locked`. Zamiast loginu
   zapisywane jest `account_id`, jeśli konto istnieje; nie logujemy
@@ -418,8 +416,8 @@ CSP nie dopuszcza skryptów inline, `eval`, obcych domen ani ramek.
 | Krótki kod | ~28 bitów | tylko personel; nie używać jako publicznego linku |
 | Zależności | brak automatycznego audytu w CI | uruchamiać `cargo audit`, aktualizować zależności |
 | Logi HTTP | JSON w journald bez wbudowanego limitu rozmiaru | `SystemMaxUse` i `MaxRetentionSec` w journald; IP tylko w zdarzeniach bezpieczeństwa; nie logować nagłówków i ciał |
-| Tokeny JWT | 15 min, brak refresh tokenów; wymagają bezpiecznego przechowywania u klienta | HTTPS, pamięć/bezpieczny magazyn, nie logować; po podejrzeniu wycieku usunąć sesje JWT i `jwt.key` |
-| Sekret `jwt.key` | leży na dysku obok bazy | `0600`, właściciel usługi, backup tylko szyfrowany; rotacja = usunięcie pliku i restart (unieważnia wszystkie tokeny) |
+| Tokeny API | 15 min, podpis ML-DSA-65 (postkwantowy), brak refresh tokenów; wymagają bezpiecznego przechowywania u klienta | HTTPS, pamięć/bezpieczny magazyn, nie logować; po podejrzeniu wycieku usunąć sesje tokenów i zrotować `pq.key` |
+| Ziarno `pq.key` | leży na dysku obok bazy | `0600`, właściciel usługi, backup tylko szyfrowany; rotacja = usunięcie pliku i restart (unieważnia wszystkie tokeny) |
 | Plik `admin_start.txt` | może pozostać, jeśli hasło nie zostanie zmienione | jak najszybciej zmienić hasło; plik ma `0600` |
 | Wszyscy admini nieaktywni | bootstrap tworzy konto tylko przy zerze rekordów `admin` | nie dezaktywować ostatniego admina; procedura awaryjna przez DB |
 | CSRF dla klientów API | w trybie ciasteczkowym wymaga nagłówka; klienci bez niego dostaną 403 | udokumentowane w [API.md](API.md); w trybie Bearer CSRF nie obowiązuje |
@@ -461,9 +459,9 @@ CSP nie dopuszcza skryptów inline, `eval`, obcych domen ani ramek.
 - [ ] Sprawdzone role (uczeń → `/api/admin/*` = 403).
 - [ ] Sprawdzone logowanie, wymuszona zmiana hasła, reset hasła.
 - [ ] Sprawdzone składanie i wydanie zamówienia oraz QR.
-- [ ] Sprawdzone wydanie tokenu JWT (`POST /api/auth/token`) i żądanie
+- [ ] Sprawdzone wydanie tokenu API (`POST /api/auth/token`) i żądanie
       Bearer bez CSRF; logout Bearer unieważnia token (401).
-- [ ] `jwt.key` istnieje, ma `0600` i należy do użytkownika usługi.
+- [ ] `pq.key` istnieje, ma `0600` i należy do użytkownika usługi.
 - [ ] Journald ma ustawione `SystemMaxUse` i `MaxRetentionSec` (np. 30
       dni); `journalctl -u zsl-order -o cat | jq .` zwraca poprawny JSON.
 
