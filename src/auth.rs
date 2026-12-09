@@ -12,8 +12,8 @@ use axum::{
 };
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use ml_dsa::{Keypair, MlDsa65, Signature, SigningKey, VerifyingKey};
 use ml_dsa::signature::{Signer, Verifier};
+use ml_dsa::{Keypair, MlDsa65, Signature, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha3::{Digest, Sha3_256};
 use sqlx::FromRow;
@@ -50,8 +50,6 @@ pub struct TokenClaims {
     pub alg: String,
 }
 
-/// Zgodnościowa nazwa typu (starszy kod używał JwtClaims).
-
 /// Materiał kryptograficzny do podpisywania i weryfikacji tokenów API.
 /// Klucz wyprowadzany jest deterministycznie z 32-bajtowego ziarna ML-DSA-65.
 pub struct PqTokenKeys {
@@ -70,7 +68,6 @@ impl PqTokenKeys {
     fn verifying_key(&self) -> VerifyingKey<MlDsa65> {
         self.signing_key().verifying_key()
     }
-
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -155,8 +152,9 @@ fn b64_decode(data: &str) -> Result<Vec<u8>, AppError> {
 /// Wiadomość podpisywana przez ML-DSA: hash SHA3-256 z kanonicznego JSON claims.
 /// Dzięki temu podpis obejmuje dokładne dane, a rozmiar danych do podpisu jest stały.
 fn token_signing_message(claims: &TokenClaims) -> Result<Vec<u8>, AppError> {
-    let canonical = serde_json::to_vec(claims)
-        .map_err(|e| AppError::internal(format!("Nie udało się zserializować claims tokenu: {e}")))?;
+    let canonical = serde_json::to_vec(claims).map_err(|e| {
+        AppError::internal(format!("Nie udało się zserializować claims tokenu: {e}"))
+    })?;
     let mut hasher = Sha3_256::new();
     hasher.update(&canonical);
     Ok(hasher.finalize().to_vec())
@@ -210,45 +208,61 @@ pub fn encode_access_token(
 /// Nie ufa żadnym danym z tokenu do momentu poprawnej weryfikacji podpisu.
 pub fn decode_access_token(keys: &PqTokenKeys, token: &str) -> Result<TokenClaims, AppError> {
     if token.len() > TOKEN_MAX_LENGTH {
-        return Err(AppError::unauthorized("Nieprawidłowy lub wygasły token dostępu."));
+        return Err(AppError::unauthorized(
+            "Nieprawidłowy lub wygasły token dostępu.",
+        ));
     }
 
     let mut parts = token.splitn(3, '.');
     let version = parts.next().unwrap_or_default();
     let claims_b64 = parts.next().unwrap_or_default();
     let sig_b64 = parts.next().unwrap_or_default();
-    if parts.next().is_some() || version != TOKEN_VERSION || claims_b64.is_empty() || sig_b64.is_empty() {
-        return Err(AppError::unauthorized("Nieprawidłowy lub wygasły token dostępu."));
+    if parts.next().is_some()
+        || version != TOKEN_VERSION
+        || claims_b64.is_empty()
+        || sig_b64.is_empty()
+    {
+        return Err(AppError::unauthorized(
+            "Nieprawidłowy lub wygasły token dostępu.",
+        ));
     }
 
     let claims_bytes = b64_decode(claims_b64)?;
     let sig_bytes = b64_decode(sig_b64)?;
 
-    let claims: TokenClaims = serde_json::from_slice(&claims_bytes).map_err(|_| {
-        AppError::unauthorized("Nieprawidłowy lub wygasły token dostępu.")
-    })?;
+    let claims: TokenClaims = serde_json::from_slice(&claims_bytes)
+        .map_err(|_| AppError::unauthorized("Nieprawidłowy lub wygasły token dostępu."))?;
 
     // Podstawowa walidacja struktury zanim użyjemy danych.
     if claims.v != TOKEN_VERSION || claims.alg != "ML-DSA-65" {
-        return Err(AppError::unauthorized("Nieprawidłowy lub wygasły token dostępu."));
+        return Err(AppError::unauthorized(
+            "Nieprawidłowy lub wygasły token dostępu.",
+        ));
     }
     if claims.iss != TOKEN_ISSUER || claims.aud != TOKEN_AUDIENCE {
-        return Err(AppError::unauthorized("Nieprawidłowy lub wygasły token dostępu."));
+        return Err(AppError::unauthorized(
+            "Nieprawidłowy lub wygasły token dostępu.",
+        ));
     }
 
     let now = util::now();
     // leeway 30s
     if claims.exp <= now - 30 {
-        return Err(AppError::unauthorized("Nieprawidłowy lub wygasły token dostępu."));
+        return Err(AppError::unauthorized(
+            "Nieprawidłowy lub wygasły token dostępu.",
+        ));
     }
     if claims.iat > now + 30 {
-        return Err(AppError::unauthorized("Nieprawidłowy lub wygasły token dostępu."));
+        return Err(AppError::unauthorized(
+            "Nieprawidłowy lub wygasły token dostępu.",
+        ));
     }
 
-    let sig_enc = ml_dsa::EncodedSignature::<MlDsa65>::try_from(sig_bytes.as_slice()).map_err(|_| {
-        tracing::warn!("Odrzucono token API: nieprawidłowy podpis ML-DSA (rozmiar)");
-        AppError::unauthorized("Nieprawidłowy lub wygasły token dostępu.")
-    })?;
+    let sig_enc =
+        ml_dsa::EncodedSignature::<MlDsa65>::try_from(sig_bytes.as_slice()).map_err(|_| {
+            tracing::warn!("Odrzucono token API: nieprawidłowy podpis ML-DSA (rozmiar)");
+            AppError::unauthorized("Nieprawidłowy lub wygasły token dostępu.")
+        })?;
     let sig = Signature::decode(&sig_enc).ok_or_else(|| {
         tracing::warn!("Odrzucono token API: nieprawidłowy podpis ML-DSA (format)");
         AppError::unauthorized("Nieprawidłowy lub wygasły token dostępu.")
@@ -269,7 +283,6 @@ pub fn decode_access_token(keys: &PqTokenKeys, token: &str) -> Result<TokenClaim
 pub fn jwt_session_hash(jti: &str) -> String {
     security::hash_token(&format!("jwt:{jti}"))
 }
-
 
 fn normalized_api_path(path: &str) -> &str {
     path.strip_prefix("/api").unwrap_or(path)
@@ -819,10 +832,12 @@ mod tests {
         let (token, _) =
             encode_access_token(&keys, 7, "s-test", "student", "UCZ-TEST1", now, now + 600)
                 .unwrap();
-        let mut parts: Vec<&str> = token.splitn(3, '.').collect();
+        let parts: Vec<&str> = token.splitn(3, '.').collect();
         // podmień jeden znak payloadu (bezpiecznie base64url)
         let mut payload = parts[1].to_string();
-        if let Some(ch) = payload.pop() { payload.push(if ch == 'A' { 'B' } else { 'A' }); }
+        if let Some(ch) = payload.pop() {
+            payload.push(if ch == 'A' { 'B' } else { 'A' });
+        }
         let tampered = format!("{}.{}.{}", parts[0], payload, parts[2]);
         assert!(decode_access_token(&keys, &tampered).is_err());
     }

@@ -117,8 +117,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let dummy_hash = security::hash_password("timing-equalization-dummy-password")
         .map_err(|error| format!("Nie udało się przygotować zabezpieczenia logowania: {error}"))?;
-    let pq_seed =
-        security::load_or_create_pq_seed(std::path::Path::new(security::PQ_KEY_FILE))?;
+    let pq_seed = security::load_or_create_pq_seed(std::path::Path::new(security::PQ_KEY_FILE))?;
     let pq_keys = auth::PqTokenKeys::from_seed(pq_seed);
     tracing::info!(
         file = security::PQ_KEY_FILE,

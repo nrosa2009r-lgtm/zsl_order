@@ -14,7 +14,6 @@ use std::path::Path;
 /// Format: 64 znaki hex (32 bajty seeda). Plik ma uprawnienia 0600.
 pub const PQ_KEY_FILE: &str = "pq.key";
 
-
 /// Alfabet bez znaków mylonych (0/O, 1/l/I).
 pub const SAFE_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
 const DIGITS: &[u8] = b"23456789";
@@ -156,7 +155,11 @@ pub fn load_or_create_pq_seed(path: &Path) -> Result<[u8; 32], Box<dyn std::erro
                     let text = fs::read_to_string(path)?;
                     let seed_hex = text.trim();
                     if seed_hex.len() != 64 || !seed_hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-                        return Err(format!("Plik {} nie zawiera poprawnego ziarna klucza ML-DSA.", path.display()).into());
+                        return Err(format!(
+                            "Plik {} nie zawiera poprawnego ziarna klucza ML-DSA.",
+                            path.display()
+                        )
+                        .into());
                     }
                     let bytes = hex::decode(seed_hex)?;
                     let mut seed = [0u8; 32];
@@ -235,7 +238,10 @@ mod tests {
             let third = load_or_create_pq_seed(&path).expect("odczyt seeda 0644");
             assert_eq!(first, third);
             let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
-            assert_eq!(mode, 0o600, "istniejący plik musi zostać utwardzony do 0600");
+            assert_eq!(
+                mode, 0o600,
+                "istniejący plik musi zostać utwardzony do 0600"
+            );
         }
 
         let _ = fs::remove_file(path);
